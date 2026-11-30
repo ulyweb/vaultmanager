@@ -1,7 +1,7 @@
 /* Builds the 3D icon objects (real three.js models made from rounded slabs, cylinders, spheres and extrusions, in glossy "clay plastic").
    Used only by tools/render-icons3d.mjs, which renders each one to a transparent picture that ships in icons3d/.
    Nothing here is copied from anyone else's artwork: every object is modelled from simple shapes. */
-import * as T from '/experience/vendor/three.bundle.min.js';
+import * as T from '/vendor/three.bundle.min.js';
 
 const M = (color, o = {}) => new T.MeshPhysicalMaterial({ color, roughness: 0.34, metalness: 0, clearcoat: 0.85, clearcoatRoughness: 0.22, ...o });
 const GOLD = () => M(0xffc43d, { metalness: 0.9, roughness: 0.26, clearcoat: 0.5 });

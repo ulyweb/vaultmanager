@@ -1,7 +1,7 @@
 /* The pocket vault: a real three.js model built from parts (so it can be pulled apart), not a video.
    Rounded slab body in two shells, black glass screen with a live canvas texture, cream d-pad, two round buttons, speaker holes,
    and inside: mainboard, key cell and four screws. */
-import * as THREE from '../vendor/three.bundle.min.js';
+import * as THREE from '../../vendor/three.bundle.min.js';
 
 const rr = (w, h, r) => {
   const s = new THREE.Shape(), x = -w / 2, y = -h / 2;

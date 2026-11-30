@@ -935,8 +935,11 @@ test('3D icons: every category has a rendered picture in icons3d/, and nothing e
 test('vendor files match their recorded checksums, and the licence is present', async () => {
   const fs = await import('node:fs'); const { createHash } = await import('node:crypto');
   const readme = fs.readFileSync(new URL('../vendor/README.md', import.meta.url), 'utf8');
-  for (const f of ['qrcode.js', 'jsQR.js']) { const sum = createHash('sha256').update(fs.readFileSync(new URL('../vendor/' + f, import.meta.url))).digest('hex'); assert.ok(readme.includes(sum), f + ' no longer matches the checksum in vendor/README.md'); }
+  for (const f of ['qrcode.js', 'jsQR.js', 'three.bundle.min.js']) { const sum = createHash('sha256').update(fs.readFileSync(new URL('../vendor/' + f, import.meta.url))).digest('hex'); assert.ok(readme.includes(sum), f + ' no longer matches the checksum in vendor/README.md'); }
   assert.match(fs.readFileSync(new URL('../LICENSE', import.meta.url), 'utf8'), /^MIT License/);
+  // three.js (the WebGL card space, the 3D tour, the icon renderer): exactly r187, with its MIT licence beside it
+  assert.match(fs.readFileSync(new URL('../vendor/three.bundle.min.js', import.meta.url), 'utf8').slice(0, 40), /^var \w+="187"/);
+  assert.match(fs.readFileSync(new URL('../vendor/LICENSE-three.txt', import.meta.url), 'utf8'), /The MIT License/);
 });
 
 test('Shamir sharing: any k of n shares recover the secret, fewer do not, mistakes and mismatches are caught', async () => {

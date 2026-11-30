@@ -2,7 +2,7 @@
    scrolling moves the camera and the clock, every new chapter sets off a powder burst, drag spins the vault,
    the colour chips repaint it, "Chart a new item" morphs the particle cloud into the next item category, and the screen is a playable game.
    The facts it shows come from the app's own modules (categories, generator, strength meter). */
-import * as THREE from '../vendor/three.bundle.min.js';
+import * as THREE from '../../vendor/three.bundle.min.js';
 import { buildDevice } from './device.js';
 import { Screen } from './game.js';
 import { makeBursts, makeDebris, makeCloud, makeStars } from './fx.js';

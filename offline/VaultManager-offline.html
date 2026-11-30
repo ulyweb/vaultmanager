@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VaultManager v0.49.0 — single-file offline build. Verify with the .sha256 file next to it. -->
+<!-- VaultManager v0.50.0 — single-file offline build. Verify with the .sha256 file next to it. -->
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
@@ -11,7 +11,7 @@
 <meta name="application-name" content="VaultManager">
 <meta name="format-detection" content="telephone=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tauzjAWYvkq2EEey6/r1GOXzEWNzSydbYj43JCIjd2U=' 'sha256-hl+2lFtmK+45E4TLbK1g1QovGg1plTMjhGDfEgoz7cw=' blob:; style-src 'sha256-u306DIuFbWdgxpGQv1V6Xct7NzT0PhKSXGCpac3R1vw='; img-src data: blob: https:; connect-src https://api.github.com; media-src blob:; font-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tauzjAWYvkq2EEey6/r1GOXzEWNzSydbYj43JCIjd2U=' 'sha256-ItUonZNjhSI0HVARCQHqbTeO1W0HS+B6DKPBcabnR30=' blob:; style-src 'sha256-PoNBdXFrILfO3rxVPr2TdXfQMxd47O6aSEMkwdRMYUE='; img-src data: blob: https:; connect-src https://api.github.com; media-src blob:; font-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'">
 <title>VaultManager | Zero-Knowledge Password Manager</title>
 <meta name="description" content="VaultManager: an offline-first, zero-knowledge, end-to-end encrypted password manager with a strong password generator, TOTP codes and QR-sealed sharing and backup. Runs entirely in your browser.">
 <meta name="theme-color" content="#05080d">
@@ -1162,6 +1162,9 @@ html[data-avatar] .avatar.has-photo, .avatar.has-photo { background: var(--photo
 .opts-head { margin: 18px 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-dim); }
 /* create screen → Import a profile: the QR backup section */
 .qrimport { margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); } .qrimport .progress { margin: 8px 0; } .qrimport .scanner { margin: 8px 0; }
+/* the WebGL (three.js) card space, js/space3d-gl.js: the canvas replaces the CSS cards once it has drawn */
+.space3d .s3-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
+.space3d.gl .s3-gl { display: block; } .space3d.gl .s3-ring { display: none; }
 </style>
 </head>
 <body>
@@ -2378,7 +2381,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
   }
 
   // js/version.js
-  var APP_VERSION = "0.49.0";
+  var APP_VERSION = "0.50.0";
   var APP_NAME = "VaultManager";
   var REPO_URL = "https://github.com/ulyweb/vaultmanager";
   var FORMATS = [
@@ -2393,6 +2396,11 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     ["Attachments at rest", "AES-256-GCM per file, bound to vault + file id"]
   ];
   var CHANGELOG = [
+    { v: "0.50.0", date: "2026-11-30", notes: [
+      "The 3D card space is now real 3D: where your browser can, the cards behind the sign-in, create and Home screens are drawn with three.js (WebGL): thick, rounded, glossy cards with their 3D icons, lit by your accent colour, leaning with the pointer. Card thickness, 3D tilt and card float apply to them as before.",
+      "three.js runs in a separate Web Worker that cannot see the page or your vault; it gets only the card pictures (category names and icons) and the look settings. It is downloaded only when you switch the 3D card space on, holds still for \u201Creduce motion\u201D, and stops on the item pages.",
+      "Where WebGL is not available in a worker (for example Safari today, or the offline single file), the lighter CSS card space is used exactly as before."
+    ] },
     { v: "0.49.0", date: "2026-11-23", notes: [
       "Categories in the side bar: one click opens the list, or, when the category has no items yet, starts a new item of that kind (no more empty \u201CNo items here yet.\u201D page). A double-click always starts a new item of that kind. Hover a category to see this."
     ] },
@@ -4992,6 +5000,151 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     }
   }
 
+  // js/space3d-gl.js
+  var import_meta = {};
+  var FACES = [
+    ["Login", "login", 172],
+    ["Payment card", "card", 262],
+    ["Secure note", "note", 38],
+    ["Wi-Fi", "network", 200],
+    ["Crypto wallet", "crypto", 30],
+    ["Bank account", "bank", 150],
+    ["ID / identity", "identity", 330],
+    ["Passport", "travel", 210],
+    ["Server / API key", "server", 280],
+    ["Insurance", "insurance", 120],
+    ["Car", "car", 355],
+    ["Locker code", "locker", 55],
+    ["Contact", "contact", 300],
+    ["Health", "healthcard", 0],
+    ["Membership", "membership", 240],
+    ["Recovery key", "lock", 175]
+  ];
+  function glSupported() {
+    try {
+      if (typeof Worker !== "function" || typeof OffscreenCanvas !== "function" || !HTMLCanvasElement.prototype.transferControlToOffscreen) return false;
+      return location.protocol !== "file:";
+    } catch {
+      return false;
+    }
+  }
+  var loadImage = (src) => new Promise((res) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = () => res(null);
+    i.src = src;
+  });
+  async function drawFace([name, icon, hue2], theme) {
+    const w = 512, h2 = 316, r = 40, c = document.createElement("canvas");
+    c.width = w;
+    c.height = h2;
+    const x = c.getContext("2d");
+    const light = theme === "light";
+    const path = () => {
+      x.beginPath();
+      x.moveTo(r, 0);
+      x.arcTo(w, 0, w, h2, r);
+      x.arcTo(w, h2, 0, h2, r);
+      x.arcTo(0, h2, 0, 0, r);
+      x.arcTo(0, 0, w, 0, r);
+      x.closePath();
+    };
+    const g = x.createLinearGradient(0, 0, w, h2);
+    g.addColorStop(0, `hsl(${hue2} 70% ${light ? 92 : 22}%)`);
+    g.addColorStop(1, `hsl(${(hue2 + 40) % 360} 60% ${light ? 84 : 12}%)`);
+    path();
+    x.fillStyle = g;
+    x.fill();
+    x.lineWidth = 4;
+    x.strokeStyle = `hsla(${hue2} 90% ${light ? 45 : 70}% / .55)`;
+    x.stroke();
+    const img = await loadImage("icons3d/" + icon + ".webp");
+    if (img) x.drawImage(img, 30, 30, 108, 108);
+    x.fillStyle = light ? "#0b1220" : "#eef6ff";
+    x.font = '700 40px system-ui, -apple-system, "Segoe UI", sans-serif';
+    x.textBaseline = "middle";
+    x.fillText(name.length > 15 ? name.slice(0, 14) + "\u2026" : name, 158, 84);
+    x.fillStyle = light ? "rgba(11,18,32,.16)" : "rgba(238,246,255,.18)";
+    for (const [y, bw] of [[178, 360], [222, 270], [266, 200]]) {
+      x.beginPath();
+      if (x.roundRect) x.roundRect(36, y, bw, 22, 11);
+      else x.rect(36, y, bw, 22);
+      x.fill();
+    }
+    return createImageBitmap(c, { imageOrientation: "flipY" });
+  }
+  async function startGlSpace(root2, { look, reduced, onState }) {
+    if (!glSupported()) return null;
+    let worker;
+    try {
+      worker = new Worker(new URL("./space3d-worker.js", import_meta.url), { type: "module", name: "space3d" });
+    } catch {
+      return null;
+    }
+    const canvas = h("canvas", { class: "s3-gl", "aria-hidden": "true" });
+    root2.append(canvas);
+    let dead = false;
+    const fail = () => {
+      if (dead) return;
+      dead = true;
+      try {
+        worker.terminate();
+      } catch {
+      }
+      canvas.remove();
+      onState("error");
+    };
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    worker.onmessage = (e) => {
+      const m = e.data || {};
+      if (m.type === "ready") onState("ready");
+      else if (m.type === "error") fail();
+      else if (m.type === "frames" && Number.isFinite(m.n)) root2.dataset.glFrames = String(m.n | 0);
+    };
+    let theme = look().theme, lastLook = JSON.stringify(look());
+    try {
+      const faces = await Promise.all(FACES.map((f) => drawFace(f, theme)));
+      const off = canvas.transferControlToOffscreen();
+      worker.postMessage({ type: "init", canvas: off, faces, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, look: look(), reduced: reduced() }, [off, ...faces]);
+    } catch {
+      fail();
+      return null;
+    }
+    return {
+      get dead() {
+        return dead;
+      },
+      resize() {
+        if (!dead) worker.postMessage({ type: "resize", w: innerWidth, h: innerHeight });
+      },
+      run(on) {
+        if (!dead) worker.postMessage({ type: "run", on: !!on, reduced: reduced() });
+      },
+      pointer(x, y) {
+        if (!dead) worker.postMessage({ type: "pointer", x, y });
+      },
+      async look() {
+        if (dead) return;
+        const now = look(), key = JSON.stringify(now);
+        if (key === lastLook) return;
+        lastLook = key;
+        worker.postMessage({ type: "look", look: now });
+        if (now.theme !== theme) {
+          theme = now.theme;
+          try {
+            const faces = await Promise.all(FACES.map((f) => drawFace(f, theme)));
+            if (!dead) worker.postMessage({ type: "faces", faces }, faces);
+          } catch {
+          }
+        }
+      },
+      surge() {
+        if (!dead) worker.postMessage({ type: "surge" });
+      }
+    };
+  }
+
   // js/space3d.js
   var CARDS = [
     ["Login", "{{login}}", 172],
@@ -5066,9 +5219,43 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     const visible2 = () => document.documentElement.dataset.fx3d === "on" && ["gate", "home"].includes(document.body.dataset.space) && !(document.body.dataset.modal && document.body.dataset.space === "home");
     let raf = 0;
     const t0 = performance.now();
+    const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    const lookNow = () => ({
+      accent: css("--accent") || "#2fe6d0",
+      theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
+      thick: document.documentElement.dataset.thick === "off" ? 0 : parseFloat(css("--fx3d-thick")) || 0,
+      tilt: parseFloat(css("--tilt")) || 0,
+      float: parseFloat(css("--fx3d-float")) || 0
+    });
+    let gl = null, glTried = false;
+    const glOn = () => !!(gl && root2.dataset.gl === "ready");
+    const syncGl = () => {
+      if (!gl && !glTried && visible2() && !document.hidden) {
+        glTried = true;
+        root2.dataset.gl = "starting";
+        startGlSpace(root2, { look: lookNow, reduced, onState: (st) => {
+          root2.dataset.gl = st;
+          if (st === "ready") {
+            root2.classList.add("gl");
+            gl.run(visible2() && !document.hidden);
+          } else {
+            root2.classList.remove("gl");
+            gl = null;
+            wake();
+          }
+        } }).then((g) => {
+          if (g) gl = g;
+          else if (root2.dataset.gl === "starting") root2.dataset.gl = "unsupported";
+        });
+      }
+      if (gl) gl.run(visible2() && !document.hidden);
+    };
+    new MutationObserver(() => {
+      if (gl) gl.look();
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-theme", "data-thick"] });
     const loop = (now) => {
       raf = 0;
-      if (!visible2() || document.hidden) return;
+      if (glOn() || !visible2() || document.hidden) return;
       if (reduced()) {
         place(0);
         return;
@@ -5077,13 +5264,15 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       raf = requestAnimationFrame(loop);
     };
     const wake = () => {
-      if (!raf) raf = requestAnimationFrame(loop);
+      syncGl();
+      if (!raf && !glOn()) raf = requestAnimationFrame(loop);
     };
     new MutationObserver(wake).observe(document.body, { attributes: true, attributeFilter: ["data-space", "data-modal"] });
     new MutationObserver(wake).observe(document.documentElement, { attributes: true, attributeFilter: ["data-fx3d"] });
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("resize", () => {
       place((performance.now() - t0) / 1e3);
+      if (gl) gl.resize();
       wake();
     });
     wake();
@@ -5097,6 +5286,10 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     };
     window.addEventListener("pointermove", (e) => {
       if (!visible2() || reduced()) return;
+      if (glOn()) {
+        gl.pointer(e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1);
+        return;
+      }
       tx = (e.clientX / innerWidth - 0.5) * 12;
       ty = -(e.clientY / innerHeight - 0.5) * 7;
       if (!lean) lean = requestAnimationFrame(leanLoop);
@@ -5110,6 +5303,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       },
       /* the whole space is pushed toward you for a moment: something important just happened (unlock, create, backup opened) */
       surge() {
+        if (glOn()) gl.surge();
         root2.classList.add("surge");
         clearTimeout(timer);
         timer = setTimeout(() => root2.classList.remove("surge"), 1500);
@@ -10572,7 +10766,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       panel(
         "Telemetry FX",
         row("Aurora intensity", "Soft animated glow floating behind everything", range("fxAurora", 0, 100, 1)),
-        row("3D card space", "Item cards that flow around you in 3D behind the sign-in, create, import and Home screens; widgets and cards float, fly in and lean toward the pointer", sw("fx3d")),
+        row("3D card space", "Item cards that flow around you in 3D behind the sign-in, create, import and Home screens; widgets and cards float, fly in and lean toward the pointer. Real 3D (WebGL, three.js) where your browser can draw it in a separate worker, otherwise the lighter CSS version", sw("fx3d")),
         row("Card thickness", "How thick the floating cards and the windows look (sign-in, create, import, dialogs and Home widgets). 0 makes them flat", range("fx3dThick", 0, 28, 1, (v) => v + " px")),
         row("3D tilt", "How far widgets, the sign-in card and the import dialog lean toward the pointer (0 keeps them straight)", range("fxTilt", 0, 12, 1, (v) => v + "\xB0")),
         row("Card float", "How much the windows and widgets drift up and down, slowly; they hold still under your pointer or while you type (0 turns the float off)", range("fx3dFloat", 0, 10, 1)),

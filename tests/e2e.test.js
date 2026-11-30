@@ -52,6 +52,8 @@ async function newPage(opts = {}, allowHosts = []) {
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(base).origin && !allowHosts.includes(u.host) && !r.url().startsWith('file:') && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) problems.push('EXTERNAL REQUEST: ' + r.url()); });
   return { ctx, page, problems };
 }
+/* the CSS card space is the fallback of the WebGL one (js/space3d-gl.js): hiding OffscreenCanvas before the page loads forces it, so its own tests keep testing it */
+const cssSpaceOnly = (page) => page.addInitScript(() => { delete window.OffscreenCanvas; });
 /* the welcome splash appears after the first unlock; most tests just want it out of the way */
 async function dismissWelcome(page) {
   await page.waitForSelector('.welcome.in', { timeout: 10000 });
@@ -1905,16 +1907,16 @@ test('v0.31.0: New item offers a 3D category carousel (spin with keys, drag and 
   }
 });
 
-test('v0.32.0: the 3D card space (off by default since v0.47.0) can be turned on, flows behind the sign-in, create and Home screens, holds still for reduced motion, never blocks a click, and can be switched off', async () => {
+test('v0.32.0: the CSS 3D card space (the fallback of the WebGL one; off by default since v0.47.0) can be turned on, flows behind the sign-in, create and Home screens, holds still for reduced motion, never blocks a click, and can be switched off', async () => {
   const quiet = (p) => !/Failed to load resource/.test(p);
   // reduced motion (what the other tests run with): the cards are there but nothing is animated
-  const R = await newPage(); await R.page.goto(base); await R.page.waitForSelector('#pw1');
+  const R = await newPage(); await cssSpaceOnly(R.page); await R.page.goto(base); await R.page.waitForSelector('#pw1');
   assert.equal(await R.page.locator('#space3d .s3-card').count(), 16, 'sixteen item cards in the space');
   assert.equal(await R.page.evaluate(() => document.body.dataset.space), 'gate');
   { const t = () => R.page.evaluate(() => document.querySelector('.s3-card').style.transform); const a = await t(); await R.page.waitForTimeout(700); assert.equal(await t(), a, 'still under reduce motion'); }
   await R.ctx.close();
   // motion on: off by default, turned on from the sign-in screen's 3D effects panel
-  const { ctx, page, problems } = await newPage({ reducedMotion: 'no-preference' });
+  const { ctx, page, problems } = await newPage({ reducedMotion: 'no-preference' }); await cssSpaceOnly(page);
   await page.goto(base); await page.waitForSelector('#pw1');
   assert.equal(await page.evaluate(() => document.documentElement.dataset.fx3d), 'off', 'the 3D card space is off by default');
   assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('space3d')).display), 'none', 'nothing flows until it is turned on');
@@ -1952,7 +1954,7 @@ test('v0.32.0: the 3D card space (off by default since v0.47.0) can be turned on
   await page.locator('.side .nav', { hasText: 'Home' }).first().click(); assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('space3d')).display), 'none', 'gone when switched off');
   assert.deepEqual(problems.filter(quiet), []); await ctx.close();
   // the import dialog opens over the cards
-  const I = await newPage({ reducedMotion: 'no-preference' }); await I.page.goto(base); await I.page.waitForSelector('#pw1');
+  const I = await newPage({ reducedMotion: 'no-preference' }); await cssSpaceOnly(I.page); await I.page.goto(base); await I.page.waitForSelector('#pw1');
   await I.page.locator('.gfx-btn').click(); await I.page.locator('#gfx-panel button[aria-label="fx3d"]').click(); await I.page.locator('.gfx-btn').click();
   await I.page.getByRole('button', { name: /Import a profile backup/ }).click(); await I.page.waitForSelector('.modal-sheet.m3d');
   assert.equal(await I.page.evaluate(() => getComputedStyle(document.getElementById('space3d')).display), 'block', 'the cards stay visible behind the import dialog');
@@ -1961,7 +1963,7 @@ test('v0.32.0: the 3D card space (off by default since v0.47.0) can be turned on
 
 test('v0.33.0: thick cards and windows, tilt / thickness / float settings from the sign-in screen and Settings, kept when the profile is created', async () => {
   const quiet = (p) => !/Failed to load resource/.test(p);
-  const { ctx, page, problems } = await newPage({ reducedMotion: 'no-preference' });
+  const { ctx, page, problems } = await newPage({ reducedMotion: 'no-preference' }); await cssSpaceOnly(page);   // these are the CSS cards (the WebGL fallback)
   await page.goto(base); await page.waitForSelector('#pw1');
   const css = (name) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
   const data = (k) => page.evaluate((x) => document.documentElement.dataset[x], k);
@@ -2656,4 +2658,80 @@ test('v0.49.0: side-bar categories — one click opens the list (or a new item w
   assert.equal(await page.locator('.modal-sheet').count(), 0, 'moving on cancels the pending editor');
   assert.match(await side('Logins').getAttribute('title'), /double-click to add a new one/);
   assert.deepEqual(problems.filter((p) => !/Failed to load resource/.test(p)), []); await ctx.close();
+});
+
+/* records everything the page sends to the 3D worker (as plain data: the canvas and the card pictures are replaced by their kind) */
+const recordWorkerMessages = (page) => page.addInitScript(() => {
+  window.__glmsgs = [];
+  const orig = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (m, t) {
+    const plain = JSON.parse(JSON.stringify(m, (k, v) => (typeof OffscreenCanvas !== 'undefined' && v instanceof OffscreenCanvas ? '[canvas]' : typeof ImageBitmap !== 'undefined' && v instanceof ImageBitmap ? '[picture]' : v)));
+    window.__glmsgs.push(plain); return orig.call(this, m, t);
+  };
+});
+const glState = (page) => page.waitForFunction(() => ['ready', 'error', 'unsupported'].includes(document.getElementById('space3d').dataset.gl), null, { timeout: 30000 }).then(() => page.evaluate(() => document.getElementById('space3d').dataset.gl));
+const cssCardsMove = async (page) => { const t1 = await page.evaluate(() => document.querySelector('.s3-card').style.transform); await page.waitForFunction((t) => document.querySelector('.s3-card').style.transform !== t, t1, { timeout: 5000 }); };
+
+test('v0.50.0: the WebGL (three.js) card space runs in an isolated worker, loads only when switched on, animates, gets nothing secret, and falls back to the CSS cards', async () => {
+  const { ctx, page, problems } = await newPage({ reducedMotion: 'no-preference' }); await recordWorkerMessages(page);
+  const reqs = []; page.on('request', (r) => reqs.push(new URL(r.url()).pathname));
+  await page.goto(base); await page.waitForSelector('#pw1');
+  // off by default: three.js and the worker are not even downloaded
+  await page.waitForTimeout(500);
+  assert.equal(reqs.filter((u) => /three\.bundle|space3d-worker/.test(u)).length, 0, 'nothing 3D is loaded while the card space is off');
+  assert.equal(await page.evaluate(() => document.getElementById('space3d').dataset.gl), undefined);
+  // switch it on from the 3D effects panel
+  await page.locator('.gfx-btn').click(); await page.locator('#gfx-panel button[aria-label="fx3d"]').click(); await page.locator('.gfx-btn').click();
+  const sp = '#space3d', state = await glState(page);
+  if (ENGINE === 'chromium') assert.equal(state, 'ready', 'Chromium draws WebGL in a worker');
+  if (state === 'ready') {
+    assert.ok(reqs.some((u) => u.endsWith('/vendor/three.bundle.min.js')) && reqs.some((u) => u.endsWith('/js/space3d-worker.js')), 'three.js and the worker are loaded now');
+    assert.equal(await page.getAttribute(sp + ' canvas.s3-gl', 'aria-hidden'), 'true');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('space3d')).pointerEvents), 'none', 'the 3D space never takes a click');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#space3d .s3-ring')).display), 'none', 'the CSS cards stepped aside');
+    const f1 = +(await page.getAttribute(sp, 'data-gl-frames')); await page.waitForFunction((n) => +document.getElementById('space3d').dataset.glFrames > n + 10, f1, { timeout: 10000 });   // it really animates
+  } else {
+    assert.equal(await page.locator(sp + ' canvas.s3-gl').count(), 0, 'a failed WebGL start leaves no canvas behind');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#space3d .s3-ring')).display), 'block');
+    await cssCardsMove(page);   // no WebGL in a worker here: the CSS cards carry on
+  }
+  // create a vault on this same page (the space stays on behind the create screen and Home)
+  await page.fill('#pw1', MASTER); await page.fill('#pw2', MASTER); await page.check('#ack'); await page.click('button[type=submit]');
+  await page.getByRole('button', { name: 'Skip for now' }).click(); await dismissWelcome(page); await page.waitForSelector('.topbar');
+  await addLogin(page, 'Secret Bank'); await page.locator('.side .nav:has-text("Home")').first().click(); await page.waitForTimeout(300);
+  await page.locator('.side .nav:has-text("All items")').first().click(); await page.waitForTimeout(300);
+  // isolation, whatever happened: the worker only ever got these message types and fields, and never anything from the vault
+  const msgs = await page.evaluate(() => window.__glmsgs);
+  const allowed = { init: ['type', 'canvas', 'faces', 'w', 'h', 'dpr', 'look', 'reduced'], resize: ['type', 'w', 'h'], run: ['type', 'on', 'reduced'], pointer: ['type', 'x', 'y'], look: ['type', 'look'], surge: ['type'], faces: ['type', 'faces'] };
+  for (const m of msgs) { assert.ok(m.type in allowed, 'unexpected message ' + m.type); for (const k of Object.keys(m)) assert.ok(allowed[m.type].includes(k), `unexpected field ${k} in ${m.type}`); }
+  for (const m of msgs.filter((x) => x.look)) assert.deepEqual(Object.keys(m.look).sort(), ['accent', 'float', 'theme', 'thick', 'tilt']);
+  for (const m of msgs.filter((x) => x.faces)) assert.ok(m.faces.every((f) => f === '[picture]'));
+  const all = JSON.stringify(msgs); for (const secret of [MASTER, 'Secret Bank', 'user-Secret Bank']) assert.ok(!all.includes(secret), 'never sent to the worker: ' + secret);
+  if (state === 'ready') { assert.ok(msgs[0].type === 'init' && msgs[0].canvas === '[canvas]'); assert.equal(msgs.filter((m) => m.type === 'run').pop().on, false, 'the item pages stop the 3D scene'); }
+  if (state === 'unsupported') assert.equal(msgs.length, 0, 'no worker where a canvas cannot be handed to one');
+  // a browser without WebGL in workers (headless Firefox here) logs its own "Failed to create WebGL context" warning when the worker asks; nothing else is allowed
+  assert.deepEqual(problems.filter((p) => !/Failed to load resource/.test(p) && !(state !== 'ready' && /Failed to create WebGL context/.test(p))), []); await ctx.close();
+});
+
+test('v0.50.0: the WebGL card space holds still for reduced motion, and is never used when OffscreenCanvas is missing', async () => {
+  // reduce motion: one still picture, no animation loop
+  const R = await newPage({ reducedMotion: 'reduce' }); await R.page.goto(base); await R.page.waitForSelector('#pw1');
+  await R.page.locator('.gfx-btn').click(); await R.page.locator('#gfx-panel button[aria-label="fx3d"]').click(); await R.page.locator('.gfx-btn').click();
+  const state = await glState(R.page);
+  if (ENGINE === 'chromium') assert.equal(state, 'ready');
+  if (state === 'ready') {
+    await R.page.waitForTimeout(400); const f1 = +(await R.page.getAttribute('#space3d', 'data-gl-frames')); await R.page.waitForTimeout(1500);
+    assert.ok(f1 <= 3 && +(await R.page.getAttribute('#space3d', 'data-gl-frames')) === f1, 'one still picture, no animation loop under reduce motion: ' + f1);
+  }
+  assert.deepEqual(R.problems.filter((p) => !/Failed to load resource/.test(p) && !(state !== 'ready' && /Failed to create WebGL context/.test(p))), []); await R.ctx.close();
+  // no OffscreenCanvas: no worker, no three.js, the CSS cards
+  const F = await newPage({ reducedMotion: 'no-preference' }); await cssSpaceOnly(F.page);
+  const reqs = []; F.page.on('request', (r) => reqs.push(new URL(r.url()).pathname));
+  await F.page.goto(base); await F.page.waitForSelector('#pw1');
+  await F.page.locator('.gfx-btn').click(); await F.page.locator('#gfx-panel button[aria-label="fx3d"]').click(); await F.page.locator('.gfx-btn').click();
+  assert.equal(await glState(F.page), 'unsupported');
+  assert.equal(reqs.filter((u) => /three\.bundle|space3d-worker/.test(u)).length, 0);
+  assert.equal(await F.page.evaluate(() => getComputedStyle(document.querySelector('#space3d .s3-ring')).display), 'block', 'the CSS cards are shown');
+  await cssCardsMove(F.page);
+  assert.deepEqual(F.problems.filter((p) => !/Failed to load resource/.test(p)), []); await F.ctx.close();
 });

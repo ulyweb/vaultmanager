@@ -45,6 +45,10 @@ If a rule could not be met, say which one and why, before anything else.
 - `js/profiles.js`, `js/profile-ui.js`: profile creation, export and import
 - `js/selftest.js`: the known-answer tests that prove the crypto is right
 - `sw.js`: the offline cache (what the browser keeps and serves)
+- `vendor/`: third-party code (QR libraries, three.js). It must match the checksums in `vendor/README.md`, is never used
+  for cryptography, and three.js runs only inside the `js/space3d-worker.js` worker
+- `js/space3d-gl.js`: the only bridge to that worker. Never send it anything from the vault; the e2e test lists the
+  message types and fields allowed to cross
 
 ## Project facts
 
@@ -56,4 +60,6 @@ If a rule could not be met, say which one and why, before anything else.
 - A release bumps the version in `js/version.js` (with a changelog entry), `package.json`, `sw.js`,
   `native/package.json`, `native/package-lock.json` (two places), `native/src-tauri/Cargo.toml` and
   `native/src-tauri/tauri.conf.json`.
-- GitHub Pages publishes the live site from `main`, so nothing goes live until it is merged.
+- GitHub Pages currently publishes the live site from `claude/practical-babbage-0u5wuf` (the owner's setting to use `main`
+  has not taken effect). Work on a separate branch; to go live after a merge, the owner asks for that branch to be
+  fast-forwarded to `main`. Never push unmerged work to it.
