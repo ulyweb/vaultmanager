@@ -1,6 +1,6 @@
 /* Everything around the vault: the photoreal powder bursts (Higgsfield stills, tinted and animated in code),
    the 3D debris (brass keys, padlocks, cards, shards), the particle cloud that forms each item category, and the stars. */
-import * as THREE from '../vendor/three.bundle.min.js';
+import * as THREE from '../../vendor/three.bundle.min.js';
 import { ic } from '../../js/icons.js';
 import { slab } from './device.js';
 

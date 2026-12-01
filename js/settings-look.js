@@ -195,7 +195,7 @@ export function effects(ctx) {
     cursorPanel(ctx),
     panel('Telemetry FX',
       row('Aurora intensity', 'Soft animated glow floating behind everything', range('fxAurora', 0, 100, 1)),
-      row('3D card space', 'Item cards that flow around you in 3D behind the sign-in, create, import and Home screens; widgets and cards float, fly in and lean toward the pointer', sw('fx3d')),
+      row('3D card space', 'Item cards that flow around you in 3D behind the sign-in, create, import and Home screens; widgets and cards float, fly in and lean toward the pointer. Real 3D (WebGL, three.js) where your browser can draw it in a separate worker, otherwise the lighter CSS version', sw('fx3d')),
       row('Card thickness', 'How thick the floating cards and the windows look (sign-in, create, import, dialogs and Home widgets). 0 makes them flat', range('fx3dThick', 0, 28, 1, (v) => v + ' px')),
       row('3D tilt', 'How far widgets, the sign-in card and the import dialog lean toward the pointer (0 keeps them straight)', range('fxTilt', 0, 12, 1, (v) => v + '°')),
       row('Card float', 'How much the windows and widgets drift up and down, slowly; they hold still under your pointer or while you type (0 turns the float off)', range('fx3dFloat', 0, 10, 1)),

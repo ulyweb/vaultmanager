@@ -1,6 +1,6 @@
 /* Application version, data-format versions and changelog (shown in Settings → About). */
 
-export const APP_VERSION = '0.49.0';
+export const APP_VERSION = '0.50.0';
 export const APP_NAME = 'VaultManager';
 export const REPO_URL = 'https://github.com/ulyweb/vaultmanager';
 
@@ -17,6 +17,11 @@ export const FORMATS = [
 ];
 
 export const CHANGELOG = [
+  { v: '0.50.0', date: '2026-11-30', notes: [
+    'The 3D card space is now real 3D: where your browser can, the cards behind the sign-in, create and Home screens are drawn with three.js (WebGL): thick, rounded, glossy cards with their 3D icons, lit by your accent colour, leaning with the pointer. Card thickness, 3D tilt and card float apply to them as before.',
+    'three.js runs in a separate Web Worker that cannot see the page or your vault; it gets only the card pictures (category names and icons) and the look settings. It is downloaded only when you switch the 3D card space on, holds still for “reduce motion”, and stops on the item pages.',
+    'Where WebGL is not available in a worker (for example Safari today, or the offline single file), the lighter CSS card space is used exactly as before.',
+  ] },
   { v: '0.49.0', date: '2026-11-23', notes: [
     'Categories in the side bar: one click opens the list, or, when the category has no items yet, starts a new item of that kind (no more empty “No items here yet.” page). A double-click always starts a new item of that kind. Hover a category to see this.',
   ] },

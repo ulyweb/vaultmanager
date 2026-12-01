@@ -1,4 +1,6 @@
-/* The 3D card space: item cards that flow around the page in real 3D (CSS perspective, no WebGL).
+/* The 3D card space: item cards that flow around the page in real 3D (CSS perspective).
+   Where the browser can, js/space3d-gl.js upgrades it to a real three.js (WebGL) scene drawn in an isolated Web Worker; these CSS cards
+   are the fallback and keep moving until the WebGL scene has drawn its first frame.
    Each card sits on its own circular orbit around the centre of the screen, at its own radius, height and speed, and keeps facing you as it
    goes, so the cards sweep past at the sides, drift away behind the sign-in card or the widgets, and swoop in close again.
    The pointer shifts the whole space a little, like leaning to look around. Everything is decorative (aria-hidden): the cards show only
@@ -10,6 +12,7 @@
    (or turn off 3D in Settings → Look & feel) get a still scatter or nothing; the loop only runs while the space is on screen. */
 
 import { h } from './dom.js';
+import { startGlSpace } from './space3d-gl.js';
 
 /* name, icon token, hue */
 const CARDS = [
@@ -60,18 +63,38 @@ export function mountSpace() {
   const visible = () => document.documentElement.dataset.fx3d === 'on' && ['gate', 'home'].includes(document.body.dataset.space) && !(document.body.dataset.modal && document.body.dataset.space === 'home');
   let raf = 0;
   const t0 = performance.now();
+
+  /* the WebGL (three.js) upgrade: started the first time the space is on screen, in a worker; the CSS cards hand over once it has drawn */
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const lookNow = () => ({ accent: css('--accent') || '#2fe6d0', theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+    thick: document.documentElement.dataset.thick === 'off' ? 0 : (parseFloat(css('--fx3d-thick')) || 0), tilt: parseFloat(css('--tilt')) || 0, float: parseFloat(css('--fx3d-float')) || 0 });
+  let gl = null, glTried = false;
+  const glOn = () => !!(gl && root.dataset.gl === 'ready');
+  const syncGl = () => {
+    if (!gl && !glTried && visible() && !document.hidden) {
+      glTried = true; root.dataset.gl = 'starting';
+      startGlSpace(root, { look: lookNow, reduced, onState: (st) => {
+        root.dataset.gl = st;
+        if (st === 'ready') { root.classList.add('gl'); gl.run(visible() && !document.hidden); }
+        else { root.classList.remove('gl'); gl = null; wake(); }   // the CSS cards carry on
+      } }).then((g) => { if (g) gl = g; else if (root.dataset.gl === 'starting') root.dataset.gl = 'unsupported'; });
+    }
+    if (gl) gl.run(visible() && !document.hidden);
+  };
+  new MutationObserver(() => { if (gl) gl.look(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'data-theme', 'data-thick'] });
+
   const loop = (now) => {
     raf = 0;
-    if (!visible() || document.hidden) return;
+    if (glOn() || !visible() || document.hidden) return;
     if (reduced()) { place(0); return; }
     place((now - t0) / 1000);
     raf = requestAnimationFrame(loop);
   };
-  const wake = () => { if (!raf) raf = requestAnimationFrame(loop); };
+  const wake = () => { syncGl(); if (!raf && !glOn()) raf = requestAnimationFrame(loop); };
   new MutationObserver(wake).observe(document.body, { attributes: true, attributeFilter: ['data-space', 'data-modal'] });
   new MutationObserver(wake).observe(document.documentElement, { attributes: true, attributeFilter: ['data-fx3d'] });
   document.addEventListener('visibilitychange', wake);
-  window.addEventListener('resize', () => { place((performance.now() - t0) / 1000); wake(); });
+  window.addEventListener('resize', () => { place((performance.now() - t0) / 1000); if (gl) gl.resize(); wake(); });
   wake();
 
   /* lean toward the pointer (cheap: one transform on the whole ring, only while the pointer is moving) */
@@ -83,6 +106,7 @@ export function mountSpace() {
   };
   window.addEventListener('pointermove', (e) => {
     if (!visible() || reduced()) return;
+    if (glOn()) { gl.pointer((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1); return; }
     tx = ((e.clientX / innerWidth) - 0.5) * 12; ty = -((e.clientY / innerHeight) - 0.5) * 7;
     if (!lean) lean = requestAnimationFrame(leanLoop);
   }, { passive: true });
@@ -93,6 +117,6 @@ export function mountSpace() {
     /* 'gate' (sign-in, create, import), 'home' (the widgets page, quieter) or 'off' */
     set(mode) { if (document.body.dataset.space !== mode) document.body.dataset.space = mode; },
     /* the whole space is pushed toward you for a moment: something important just happened (unlock, create, backup opened) */
-    surge() { root.classList.add('surge'); clearTimeout(timer); timer = setTimeout(() => root.classList.remove('surge'), 1500); },
+    surge() { if (glOn()) gl.surge(); root.classList.add('surge'); clearTimeout(timer); timer = setTimeout(() => root.classList.remove('surge'), 1500); },
   };
 }
