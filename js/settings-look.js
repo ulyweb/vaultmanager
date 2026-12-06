@@ -7,6 +7,7 @@ import { landscapes } from './landscapes.js';
 import { CURSOR_STYLES, cursorImages } from './cursor.js';
 import { TYPE_META, GROUPS } from './templates.js';
 import { fmtTime } from './util.js';
+import { pickerMode, setPickerMode } from './catwall.js';
 
 const panel = (title, ...kids) => h('div', { class: 'panel pad' }, title ? h('h3', { text: title }) : null, ...kids);
 const row = (title, desc, ...ctl) => h('div', { class: 'setrow' }, h('div', { class: 'tx' }, h('b', { text: title }), desc ? h('small', { text: desc }) : null), h('div', { class: 'ctl' }, ...ctl));
@@ -208,6 +209,15 @@ export function effects(ctx) {
       h('button', { class: 'btn', on: { click: () => { const D = LOOK_DEFAULTS; ctx.setLook({ animations: D.animations, animStyle: D.animStyle, animSpeed: D.animSpeed, bootAnim: D.bootAnim, fxAnim: D.fxAnim, fx3d: D.fx3d, fx3dThick: D.fx3dThick, fx3dFloat: D.fx3dFloat, fxAurora: D.fxAurora, fxTilt: D.fxTilt, fxGlow: D.fxGlow, fxScan: D.fxScan, blur: D.blur, glassAlpha: D.glassAlpha }, { redraw: true }); } } }, 'Reset effects')));
 }
 
+/* "Choose a category" (the ＋ New window): the 3D wall (default) or the plain list, remembered on this device; Reset goes back to the wall */
+function pickerRow() {
+  const segEl = h('div', { class: 'seg', role: 'group', 'aria-label': 'Choose a category shows' });
+  const paint = () => { const m = pickerMode(); clear(segEl).append(...[['wall', '3D wall'], ['list', 'List']].map(([v, l]) => h('button', { type: 'button', class: m === v ? 'on' : '', 'aria-pressed': String(m === v), on: { click: () => { setPickerMode(v); paint(); } } }, l))); reset.disabled = m === 'wall'; };
+  const reset = h('button', { type: 'button', class: 'btn sm', on: { click: () => { setPickerMode('wall'); paint(); toast('“Choose a category” is back to the 3D wall'); } } }, '{{refresh}} Reset');
+  paint();
+  return row('“Choose a category” window', 'What ＋ New shows: all categories as a 3D wall (default) or a plain list. You can also switch at the top of that window; the choice is remembered on this device. Reset goes back to the 3D wall', segEl, reset);
+}
+
 /* ======================= Layout: dock & menu bar ======================= */
 export function layout(ctx) {
   const { sw, range, seg, select, L } = ctls(ctx);
@@ -215,7 +225,8 @@ export function layout(ctx) {
     panel('Navigation',
       row('Navigation style', 'A side bar (default) or a macOS-style dock at the bottom of the screen', select('nav', NAV_MODES, { shell: true })),
       row('Start page', 'What you see right after unlocking', select('startPage', [['all', 'All items'], ['home', 'Home (widgets)']])),
-      row('Auto-hide the side bar / dock', 'Slides the side bar to the left edge (or the dock to the bottom) until the pointer reaches it. Works in both styles', sw('dockAutoHide'))),
+      row('Auto-hide the side bar / dock', 'Slides the side bar to the left edge (or the dock to the bottom) until the pointer reaches it. Works in both styles', sw('dockAutoHide')),
+      pickerRow()),
     visibilityPanel(ctx),
     panel('Dock',
       h('p', { class: 'hint', text: 'Only used when Navigation style is “Dock”. Auto-hide (above) works for the dock and the side bar.' }),

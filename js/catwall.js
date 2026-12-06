@@ -9,7 +9,14 @@ import { h, clear } from './dom.js';
 import { has3d, icon3dUrl } from './icons3d.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const norm = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
+
+/* How the ＋ New window shows the categories, remembered on this device: the 3D wall (the default) or the plain list.
+   Only "list" is stored; choosing the wall or Reset forgets the choice, so the device follows the default again.
+   (Older versions stored "3d" for the carousel; that now simply means the wall.) */
+const PICKER_KEY = 'vaultmanager.picker';
+export const pickerMode = () => { try { return localStorage.getItem(PICKER_KEY) === 'list' ? 'list' : 'wall'; } catch { return 'wall'; } };
+export const setPickerMode = (m) => { try { if (m === 'list') localStorage.setItem(PICKER_KEY, 'list'); else localStorage.removeItem(PICKER_KEY); } catch { /* private window: just not remembered */ } };
+const norm = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 
 /* cards: [{ key, label, icon, group, fields: [labels], count }], groups: [[name, [keys]]], onPick(key); lead: an element shown before the search box (the 3D / List switch) */
 export function categoryWall({ cards, groups, onPick, still = false, start = '', lead = null }) {
@@ -34,7 +41,7 @@ export function categoryWall({ cards, groups, onPick, still = false, start = '',
   const stage = h('div', { class: 'cw-stage' }, wall);
   const empty = h('p', { class: 'cw-empty', hidden: true, text: 'No category matches that. Try another word, or clear the search.' });
   const name = h('b', { class: 'cw-name' }), meta = h('small', { class: 'cw-meta' }), chips = h('div', { class: 'cw-fields' });
-  const detail = h('div', { class: 'cw-detail', 'aria-live': 'polite' }, name, meta, chips);
+  const detail = h('div', { class: 'cw-detail' }, name, meta, chips);   // not a live region: it changes on every hover, and each tile's own label already says the name, group and field count
   const el = h('div', { class: 'cw' + (still ? ' still' : '') }, h('div', { class: 'cw-top' }, lead, find, count), stage, empty, detail);
 
   /* the panel under the wall: what the pointed-at (or focused) category holds */
@@ -121,11 +128,36 @@ export function categoryWall({ cards, groups, onPick, still = false, start = '',
 
   filter();
   if (start && tiles.has(start)) { lit = null; show(start); }
+  /* fit: the whole wall should be in view without scrolling, so on a shorter screen the tiles get lower and their objects smaller until the
+     window's content fits; only where even the smallest size does not fit (a phone) does the window scroll, as the list does */
+  const SIZES = [86, 80, 74, 68, 62];
+  function fit() {
+    const sc = scroller(); if (!sc || !el.isConnected || stage.hidden) return;
+    let chosen = 0;
+    for (const th of SIZES) {
+      el.style.setProperty('--th', th + 'px'); el.classList.toggle('compact', th < 80);
+      if (sc.scrollHeight <= sc.clientHeight + 1) { chosen = th; break; }
+    }
+    if (!chosen) { el.style.setProperty('--th', '74px'); el.classList.add('compact'); }   // too short even at the smallest size (a phone): the whole window scrolls, like the list; never a scroll box inside a scroll box, where a tile could slide under the Cancel bar
+    el.dataset.fit = chosen ? String(chosen) : 'scroll';   // for the tests: the size that fitted, or "scroll"
+    curve();
+  }
+  const scroller = () => { for (let p = el.parentElement; p; p = p.parentElement) { const o = getComputedStyle(p).overflowY; if (o === 'auto' || o === 'scroll') return p; } return null; };
+  /* sized before the window's first frame (the window is added to the page in the same task), so nothing jumps under a quick tap */
+  let fitRaf = 0;
+  const fitWhenShown = () => { fitRaf = 0; if (el.isConnected) fit(); else fitRaf = requestAnimationFrame(fitWhenShown); };
+  queueMicrotask(fitWhenShown);
+  const onResize = () => fit();
+  window.addEventListener('resize', onResize);
+
+  /* what the window focuses when it opens: the search box with a mouse (typing narrows at once), the lit tile on a touch screen (no keyboard popping up) */
+  const fine = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
+  (fine ? find : (tiles.get(lit) || find)).setAttribute('autofocus', '');
 
   return {
     el, stage,
-    focus() { (matchMedia('(pointer: fine)').matches ? find : (tiles.get(lit) || visibleTiles()[0] || find)).focus({ preventScroll: true }); },   // phones: no keyboard popping up
-    destroy() { if (ro) ro.disconnect(); else window.removeEventListener('resize', curve); cancelAnimationFrame(curveRaf); cancelAnimationFrame(leanRaf); },
+    focus() { (fine ? find : (tiles.get(lit) || visibleTiles()[0] || find)).focus({ preventScroll: true }); },   // phones: no keyboard popping up
+    destroy() { if (ro) ro.disconnect(); else window.removeEventListener('resize', curve); window.removeEventListener('resize', onResize); cancelAnimationFrame(curveRaf); cancelAnimationFrame(leanRaf); cancelAnimationFrame(fitRaf); },
     get lit() { return lit; },
   };
 }

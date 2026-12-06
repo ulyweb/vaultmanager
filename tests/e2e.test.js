@@ -40,11 +40,16 @@ before(async () => {
 after(async () => { await browser.close(); server.close(); });
 
 async function newPage(opts = {}, allowHosts = []) {
+  /* Since v0.51.0 ＋ New opens the 3D category wall; tests about other features pick their category from the list, so their tab starts as if the
+     person had chosen List once (set only the first time, so a choice made during the test, and reloads, behave as for a real person).
+     The wall tests pass { picker: 'default' } and get the real default. */
+  const pickerDefault = opts.picker === 'default'; opts = { ...opts }; delete opts.picker;
   // Playwright's Firefox sends no pointer events while touch emulation is on (real Firefox does), so phone-sized runs there use the narrow viewport only.
   if (ENGINE === 'firefox') { opts = { ...opts }; delete opts.hasTouch; delete opts.isMobile; }
   // Playwright's WebKit cannot intercept requests that a page's service worker handles, which would hide the mocked GitHub / relay calls; offline mode is the only test that needs the worker, and it is skipped there.
   if (ENGINE === 'webkit') opts = { serviceWorkers: 'block', ...opts };
   const ctx = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'dark', viewport: { width: 1280, height: 800 }, acceptDownloads: true, ...(ENGINE === 'chromium' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}), ...opts });
+  if (!pickerDefault) await ctx.addInitScript(() => { try { if (!sessionStorage.getItem('vm-test-picker')) { sessionStorage.setItem('vm-test-picker', '1'); localStorage.setItem('vaultmanager.picker', 'list'); } } catch { /* file:// or storage off */ } });
   const page = await ctx.newPage();
   const problems = [];
   page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
@@ -383,7 +388,7 @@ async function showEverything(page) {
 }
 async function addLogin(page, name, extra = async () => {}) {
   await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet');
-  if (await page.locator('.c3-stage').count()) await page.locator('.pickseg button').nth(1).click();   // motion on: the picker opens as the 3D carousel, this helper wants the list
+  if (await page.locator('.cw-stage').count()) await page.locator('.pickseg button').nth(1).click();   // the picker opens as the 3D wall (the default since v0.51.0); this helper wants the list
   await page.getByRole('button', { name: '🔑 Login', exact: true }).click();
   await page.fill('#f_name', name); await page.fill('#f_username', 'user-' + name); await page.getByRole('button', { name: '⚡ Generate' }).click();
   await extra(); await page.getByRole('button', { name: 'Save' }).click(); await page.waitForSelector(`.detail h2:has-text("${name}")`);
@@ -1864,45 +1869,86 @@ test('v0.30.0: the 3D tour page loads (with or without WebGL), its chapters, col
   await ctx.close();
 });
 
-test('v0.31.0: New item offers a 3D category carousel (spin with keys, drag and group chips) that creates the chosen kind; since v0.47.0 the plain list is the default and 3D is remembered once chosen', async () => {
+test('v0.51.0: New item opens the 3D category wall by default (every category at once, type to find, arrow keys, one click creates); List can be chosen, is remembered, and Settings can reset it', async () => {
   const quiet = (p) => !/Failed to load resource/.test(p);
-  // reduced motion (what every other test runs with): the plain list comes first, so nothing about the old picker changed
-  const R = await newPage(); await createVault(R.page);
-  await R.page.getByRole('button', { name: '＋ New' }).click(); await R.page.waitForSelector('.modal-sheet .cats .btn');
-  assert.equal(await R.page.locator('.c3-stage').count(), 0, 'list first for people who ask for reduced motion');
-  await R.page.locator('.pickseg button').first().click(); await R.page.waitForSelector('.c3-stage'); assert.equal(await R.page.locator('.c3-card').count(), TYPE_KEYS.length, 'one card per category, even held still');
+  const openNew = (page, label) => page.getByRole('button', { name: label === 'phone' ? 'New item' : '＋ New' }).click({ force: true });
+  const shown = (page) => page.locator('.cw-tile:not([hidden])').evaluateAll((a) => a.map((b) => b.dataset.key));
+  // reduced motion (what every other test runs with): still the wall, held still
+  const R = await newPage({ picker: 'default' }); await createVault(R.page);
+  await openNew(R.page, 'desktop'); await R.page.waitForSelector('.cw-stage');
+  assert.equal(await R.page.locator('.cw.still').count(), 1, 'reduced motion: the wall holds still');
+  assert.equal(await R.page.locator('.cw-tile').count(), TYPE_KEYS.length, 'reduced motion: a tile for every category');
   await R.ctx.close();
-  // motion on: the list is still the default (v0.47.0); choosing 3D shows the carousel
   for (const [label, opts] of [['desktop', { reducedMotion: 'no-preference' }], ['phone', { ...(({ defaultBrowserType, ...d }) => d)(devices['iPhone SE']), reducedMotion: 'no-preference' }]]) {
-    const { ctx, page, problems } = await newPage(opts); await createVault(page);
-    await page.getByRole('button', { name: label === 'phone' ? 'New item' : '＋ New' }).click({ force: true }); await page.waitForSelector('.modal-sheet .cats .btn');
-    assert.equal(await page.locator('.c3-stage').count(), 0, label + ': the list is the default, even with motion on');
-    assert.equal(await page.getAttribute('.pickseg button:nth-child(2)', 'aria-pressed'), 'true', label + ': List is the selected choice');
-    await page.locator('.pickseg button').first().click(); await page.waitForSelector('.c3-stage');
-    assert.equal(await page.locator('.c3-card').count(), TYPE_KEYS.length, label + ': a card for every category');
-    assert.equal(await page.textContent('.c3-name'), 'Login', label + ': starts on Login');
-    assert.ok(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('c3-stage')), label + ': the ring has the keyboard focus');
-    const t = await page.evaluate(() => getComputedStyle(document.querySelector('.c3-card.front')).transform); assert.match(t, /^matrix3d/, label + ': cards are really placed in 3D');
-    await page.keyboard.press('ArrowRight'); await page.waitForFunction(() => document.querySelector('.c3-name').textContent !== 'Login'); const second = await page.textContent('.c3-name');
-    await page.keyboard.press('ArrowLeft'); await page.waitForFunction((s) => document.querySelector('.c3-name').textContent !== s, second);
-    // a group chip jumps to that group
-    await page.locator('.c3-group', { hasText: 'Money' }).click(); await page.waitForFunction(() => /^Money/i.test(document.querySelector('.c3-meta').textContent));
-    // drag the ring
-    const box = await page.locator('.c3-stage').boundingBox(), before = await page.textContent('.c3-name');
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 - 150, box.y + box.height / 2, { steps: 6 }); await page.mouse.up();
-    await page.waitForFunction((b) => document.querySelector('.c3-name').textContent !== b, before);
-    // create the card in front
-    await page.waitForSelector('.c3-stage[data-rest="1"]', { timeout: 30000 });   // the ring has finished coasting
-    const kind = await page.textContent('.c3-name'); await page.locator('.c3-create').click();
-    await page.waitForSelector('#f_name'); const head = await page.textContent('.modal-sheet h2'); assert.match(head, new RegExp('^New ' + kind.toLowerCase().replace(/[^a-z]+/g, '.*'), 'i'), label + ': the editor opens for ' + kind + ' but its title is “' + head + '”');
-    await page.keyboard.press('Escape');
-    // the list switch is remembered
-    await page.getByRole('button', { name: label === 'phone' ? 'New item' : '＋ New' }).click({ force: true }); await page.waitForSelector('.c3-stage');
+    const { ctx, page, problems } = await newPage({ ...opts, picker: 'default' }); await createVault(page);
+    await openNew(page, label); await page.waitForSelector('.cw-stage');
+    assert.equal(await page.locator('.modal-sheet .cats .btn').count(), 0, label + ': the wall is the default, not the list');
+    assert.equal(await page.getAttribute('.pickseg button:nth-child(1)', 'aria-pressed'), 'true', label + ': 3D is the selected choice');
+    assert.deepEqual((await shown(page)).sort(), [...TYPE_KEYS].sort(), label + ': every category is on the wall at once');
+    assert.equal(await page.locator('.cw-obj').count(), TYPE_KEYS.length, label + ': every tile carries its 3D object');
+    assert.equal(await page.textContent('.cw-count'), TYPE_KEYS.length + ' categories');
+    const edge = await page.evaluate(() => { const ts = [...document.querySelectorAll('.cw-tile')]; return ts.reduce((a, b) => (Math.abs(b.getBoundingClientRect().left) < Math.abs(a.getBoundingClientRect().left) ? b : a)).dataset.key; });
+    await page.waitForFunction((k) => /^matrix3d/.test(getComputedStyle(document.querySelector(`.cw-tile[data-key="${k}"]`)).transform), edge);   // the outer tiles really turn on the curve
+    if (label === 'desktop') {
+      assert.ok(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('cw-find')), 'desktop: the search box has the keyboard, so typing narrows at once');
+      // type to find: by name first
+      await page.keyboard.type('card'); await page.waitForFunction(() => document.querySelector('.cw-count').textContent === '4 of 29');
+      assert.deepEqual(await shown(page), ['card', 'voter', 'photoid', 'library'], '“card” leaves the four card kinds');
+      assert.equal(await page.textContent('.cw-name'), 'Payment card', 'the panel shows the first match');
+      // by field only when no name matches
+      await page.fill('.cw-find', 'cvv'); await page.waitForFunction(() => document.querySelector('.cw-count').textContent === '1 of 29'); assert.deepEqual(await shown(page), ['card'], '“cvv” finds Payment card by its field');
+      await page.fill('.cw-find', 'zzzz'); await page.waitForSelector('.cw-empty:not([hidden])'); assert.equal(await page.locator('.cw-stage').isHidden(), true, 'nothing matches: a message instead of an empty wall');
+      // Enter creates the first match
+      await page.fill('.cw-find', 'bank'); await page.waitForFunction(() => document.querySelector('.cw-count').textContent === '1 of 29'); await page.keyboard.press('Enter');
+      await page.waitForSelector('#f_name'); assert.match(await page.textContent('.modal-sheet h2'), /^New bank account/i, 'Enter in the search box creates the match');
+      await page.keyboard.press('Escape'); await page.waitForSelector('.cw-stage', { state: 'detached' }).catch(() => {});
+      // the keyboard: down from the search box to the tiles, arrows move, Enter creates
+      await openNew(page, label); await page.waitForSelector('.cw-stage'); await page.waitForFunction(() => document.activeElement && document.activeElement.classList.contains('cw-find'));
+      await page.keyboard.press('ArrowDown'); assert.equal(await page.evaluate(() => document.activeElement.dataset.key), 'login', 'down arrow: the first tile');
+      await page.keyboard.press('ArrowRight'); assert.equal(await page.evaluate(() => document.activeElement.dataset.key), 'note', 'right arrow: the next tile');
+      assert.equal(await page.textContent('.cw-name'), 'Secure note', 'the panel follows the keyboard');
+      await page.keyboard.press('ArrowDown'); assert.notEqual(await page.evaluate(() => document.activeElement.dataset.key), 'note', 'down arrow: a tile in the row below');
+      await page.keyboard.press('ArrowUp'); const back = await page.evaluate(() => document.activeElement.dataset.key); assert.ok(['login', 'note', 'card'].includes(back), 'up arrow: back to the top row, got ' + back);
+      await page.keyboard.press('ArrowUp'); assert.ok(await page.evaluate(() => document.activeElement.classList.contains('cw-find')), 'up from the top row: back to the search box');
+      await page.keyboard.press('ArrowDown'); assert.equal(await page.evaluate(() => document.activeElement.dataset.key), back, 'down from the search box returns to the tile you were on');
+      const kind = await page.textContent('.cw-name'); await page.keyboard.press('Enter');
+      await page.waitForSelector('#f_name'); const head = await page.textContent('.modal-sheet h2');
+      assert.match(head, new RegExp('^New ' + kind.toLowerCase().replace(/[^a-z]+/g, '.*'), 'i'), 'Enter on a tile creates the kind the panel shows (' + kind + '), got “' + head + '”');
+      await page.keyboard.press('Escape'); await openNew(page, label); await page.waitForSelector('.cw-stage');
+      // pointing lifts a tile toward you and the panel shows what it holds
+      await page.locator('.cw-tile[data-key="crypto"]').hover(); await page.waitForFunction(() => document.querySelector('.cw-name').textContent === 'Crypto wallet');
+      assert.equal(await page.locator('.cw-tile.on').getAttribute('data-key'), 'crypto');
+      assert.ok((await page.locator('.cw-fields span').count()) > 0, 'the panel lists the fields');
+    } else {
+      // the rule is about the pointer, not the size: with touch the search box is not focused (no keyboard popping up); Playwright's Firefox has no touch emulation, so its narrow run is a mouse
+      const [fine, onFind] = await page.evaluate(() => [matchMedia('(pointer: fine)').matches, !!(document.activeElement && document.activeElement.classList.contains('cw-find'))]);
+      assert.equal(onFind, fine, 'phone: the search box is focused only with a mouse (pointer: fine = ' + fine + ')');
+      if (ENGINE !== 'firefox') assert.equal(fine, false, 'phone emulation really is a touch screen');
+    }
+    // one click creates
+    await page.locator('.cw-tile[data-key="contact"]').click();
+    await page.waitForSelector('#f_name'); assert.match(await page.textContent('.modal-sheet h2'), /^New contact/i, label + ': one click on a tile creates that kind');
+    await page.getByRole('button', { name: 'Cancel' }).click(); await page.waitForSelector('.modal-sheet:has-text("Choose a category") .cw-stage');   // Cancel goes back to the wall
+    // List is remembered
     await page.locator('.pickseg button').nth(1).click(); await page.waitForSelector('.modal-sheet .cats .btn');
     assert.ok(await page.evaluate(() => !!document.activeElement && document.activeElement.matches('.cats .btn')), label + ': switching to List puts the keyboard on the first category');
-    await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: label === 'phone' ? 'New item' : '＋ New' }).click({ force: true }); await page.waitForSelector('.modal-sheet .cats .btn'); assert.equal(await page.locator('.c3-stage').count(), 0, label + ': the list choice sticks');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+    await openNew(page, label); await page.waitForSelector('.modal-sheet .cats .btn'); assert.equal(await page.locator('.cw-stage').count(), 0, label + ': the list choice sticks');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth <= 1), true, label + ': no sideways scroll');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+    if (label === 'desktop') {
+      // Settings → Dock & menu bar: the choice shows, and Reset goes back to the wall
+      await page.locator('.side .nav:has-text("Settings")').click(); await page.getByRole('tab', { name: /Dock & menu bar/ }).click();
+      const rowEl = page.locator('.setrow', { hasText: 'Choose a category' });
+      assert.equal(await rowEl.locator('.seg button[aria-pressed="true"]').textContent(), 'List', 'Settings shows the remembered List');
+      await rowEl.getByRole('button', { name: /Reset/ }).click();
+      assert.equal(await rowEl.locator('.seg button[aria-pressed="true"]').textContent(), '3D wall', 'Reset goes back to the 3D wall');
+      assert.equal(await rowEl.getByRole('button', { name: /Reset/ }).isDisabled(), true, 'nothing left to reset');
+      await openNew(page, label); await page.waitForSelector('.cw-stage'); assert.equal(await page.getAttribute('.pickseg button:nth-child(1)', 'aria-pressed'), 'true', 'after Reset, ＋ New opens the wall again');
+      await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+      // and List can be chosen from Settings too
+      await rowEl.locator('.seg button', { hasText: 'List' }).click(); await openNew(page, label); await page.waitForSelector('.modal-sheet .cats .btn'); assert.equal(await page.locator('.cw-stage').count(), 0, 'List chosen in Settings');
+    }
     assert.deepEqual(problems.filter(quiet), [], label); await ctx.close();
   }
 });
@@ -2020,7 +2066,7 @@ test('v0.33.2: every generate-a-password button makes 100+ bits (export, whole-p
 
 test('v0.33.2: social network category (YouTube, Facebook, X, Instagram, TikTok, LinkedIn) and the auto date & time on a crypto wallet', async () => {
   const { ctx, page, problems } = await newPage(); await createVault(page);
-  const openPicker = async () => { await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.c3-stage').count()) await page.locator('.pickseg button').nth(1).click(); };
+  const openPicker = async () => { await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.cw-stage').count()) await page.locator('.pickseg button').nth(1).click(); };
   await openPicker();
   const btn = page.locator('.modal-sheet .cats .btn', { hasText: 'Social network' }); assert.equal(await btn.count(), 1, 'Social network is in the category picker');
   await btn.click(); await page.waitForSelector('#f_name'); await page.fill('#f_name', 'My channel');
@@ -2114,14 +2160,14 @@ test('v0.35.0: a dialog never steals the focus back from a field you already mov
 });
 
 for (const [label, offline] of [['served', false], ['single file', true]]) {
-  test('v0.35.1: the category carousel and the 3D live animated icon style show real 3D icon pictures: ' + label, async () => {
-    const { ctx, page, problems } = await newPage({ reducedMotion: 'no-preference' });
+  test('v0.35.1: the category wall (the carousel until v0.51.0) and the 3D live animated icon style show real 3D icon pictures: ' + label, async () => {
+    const { ctx, page, problems } = await newPage({ reducedMotion: 'no-preference', picker: 'default' });
     await page.goto(offline ? 'file://' + path.join(ROOT, 'offline/VaultManager-offline.html') : base); await page.waitForSelector('#pw1');
     await page.fill('#pw1', MASTER); await page.fill('#pw2', MASTER); await page.check('#ack'); await page.click('button[type=submit]');
     await page.getByRole('button', { name: 'Skip for now' }).click(); await page.waitForSelector('.welcome.in').catch(() => {}); await page.keyboard.press('Escape'); await page.waitForTimeout(250);
-    await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet .pickseg'); await page.locator('.pickseg button').first().click(); await page.waitForSelector('.c3-obj');   // the list is the default since v0.47.0: choose 3D
-    await page.waitForFunction(() => [...document.querySelectorAll('.c3-obj')].every((i) => i.complete && i.naturalWidth > 100), null, { timeout: 15000 });
-    assert.equal(await page.locator('.c3-obj').count(), 29, 'every category card carries its own 3D object');
+    await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.cw-obj');   // the 3D wall is the default since v0.51.0
+    await page.waitForFunction(() => [...document.querySelectorAll('.cw-obj')].every((i) => i.complete && i.naturalWidth > 100), null, { timeout: 15000 });
+    assert.equal(await page.locator('.cw-obj').count(), 29, 'every category tile carries its own 3D object');
     await page.keyboard.press('Escape');
     await page.locator('.side .nav:has-text("Settings")').click(); await page.getByRole('tab', { name: /Appearance/ }).click();
     await page.locator('select').filter({ has: page.locator('option[value="3d"]') }).selectOption('3d');
@@ -2199,7 +2245,7 @@ test('v0.38.0: secret fields are masked text (no browser password-manager prompt
 test('v0.39.0: Family recovery — guide, split a password into shares, combine them again, restore drill and the Home widget', async () => {
   const { ctx, page, problems } = await newPage({ reducedMotion: 'reduce' }); await createVault(page);
   // a crypto item with instructions for the family
-  await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.c3-stage').count()) await page.locator('.pickseg button').nth(1).click();
+  await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.cw-stage').count()) await page.locator('.pickseg button').nth(1).click();
   await page.locator('.modal-sheet .cats .btn', { hasText: 'Crypto wallet' }).click(); await page.waitForSelector('#f_name'); await page.fill('#f_name', 'Ledger Nano');
   await page.fill('#tf_familynote', 'Plug it in and use the 24 words in the safe.'); await page.fill('#tf_hwwhere', 'Fire safe, hall cupboard'); await page.getByRole('button', { name: 'Save' }).click(); await page.waitForSelector('.detail h2:has-text("Ledger Nano")');
   await page.locator('.side .nav:has-text("Family recovery")').click(); await page.waitForSelector('.tabs');
@@ -2253,7 +2299,7 @@ test('v0.40.0: the default layout — side bar shows only the Everyday categorie
 
 test('v0.41.0: pick-lists with an Other… box (banks, wallets / exchanges, networks, carriers, insurers …), stored as plain text and shown normally', async () => {
   const { ctx, page, problems } = await newPage(); await createVault(page);
-  const open = async (label) => { await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.c3-stage').count()) await page.locator('.pickseg button').nth(1).click(); await page.getByRole('button', { name: label, exact: true }).click(); await page.waitForSelector('#f_name'); };
+  const open = async (label) => { await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.cw-stage').count()) await page.locator('.pickseg button').nth(1).click(); await page.getByRole('button', { name: label, exact: true }).click(); await page.waitForSelector('#f_name'); };
   // a listed bank
   await open('🏦 Bank account'); await page.fill('#f_name', 'Main checking');
   const opts = await page.locator('#tf_bank option').allTextContents(); for (const b of ['Chase', 'Bank of America', 'Wells Fargo', 'Capital One', 'Navy Federal Credit Union', 'HSBC']) assert.ok(opts.includes(b), b + ' is in the bank list'); assert.equal(opts[opts.length - 1], 'Other…');
@@ -2306,7 +2352,7 @@ test('v0.42.0: Contacts import / export — the page states what works and what 
 test('v0.43.0: secure notes — title, content, the five fixed categories, tags, created / modified dates, expiration date with validation, attachments, access permissions', async () => {
   const { ctx, page, problems } = await newPage(); await createVault(page);
   const day = (n) => new Date(Date.now() + n * 86400000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  const open = async () => { await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.c3-stage').count()) await page.locator('.pickseg button').nth(1).click(); await page.locator('.modal-sheet .cats .btn', { hasText: 'Secure note' }).click(); await page.waitForSelector('#f_name'); };
+  const open = async () => { await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.cw-stage').count()) await page.locator('.pickseg button').nth(1).click(); await page.locator('.modal-sheet .cats .btn', { hasText: 'Secure note' }).click(); await page.waitForSelector('#f_name'); };
   await open();
   assert.deepEqual((await page.locator('#tf_category option').allTextContents()).slice(1), ['Homelab and Network Architecture', 'Crypto and Asset Vault', 'Project Specs', 'Personal Identification', 'Vaultwarden Backups']);
   assert.equal(await page.inputValue('#tf_access'), 'Private (only me)', 'private by default'); assert.deepEqual((await page.locator('#tf_access option').allTextContents()).slice(1), ['Private (only me)', 'Family', 'Trusted contacts', 'Emergency / heirs']);
@@ -2334,7 +2380,7 @@ test('v0.43.0: secure notes — title, content, the five fixed categories, tags,
 test('v0.44.0: contact photos (pick, show as avatar, import from .vcf, export), Outlook/Exchange email fix, popular sites for logins, Cancel goes back to the category picker', async () => {
   const { ctx, page, problems } = await newPage(); await createVault(page);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
-  const pickCat = async (label) => { await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.c3-stage').count()) await page.locator('.pickseg button').nth(1).click(); await page.locator('.modal-sheet .cats .btn', { hasText: label }).click(); await page.waitForSelector('#f_name'); };
+  const pickCat = async (label) => { await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.cw-stage').count()) await page.locator('.pickseg button').nth(1).click(); await page.locator('.modal-sheet .cats .btn', { hasText: label }).click(); await page.waitForSelector('#f_name'); };
   // Cancel in a new item goes back to "Choose a category", not to the page behind
   await pickCat('Contact'); await page.getByRole('button', { name: 'Cancel' }).click(); await page.waitForSelector('.modal-sheet:has-text("Choose a category")');
   await page.locator('.modal-sheet .cats .btn', { hasText: 'Contact' }).click(); await page.waitForSelector('#f_name');
@@ -2421,7 +2467,7 @@ test('profiles: a profile photo travels with "Export whole profile" and comes ba
 test('contacts: a contact photo survives export to .vcf, delete, and import back into VaultManager', async () => {
   const { ctx, page, problems } = await newPage(); await createVault(page);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
-  await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.c3-stage').count()) await page.locator('.pickseg button').nth(1).click();
+  await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.cw-stage').count()) await page.locator('.pickseg button').nth(1).click();
   await page.locator('.modal-sheet .cats .btn', { hasText: 'Contact' }).click(); await page.waitForSelector('#f_name');
   await page.fill('#f_name', 'Rae Photo'); await page.setInputFiles('input[aria-label="Choose a photo"]', { name: 'me.png', mimeType: 'image/png', buffer: png }); await page.waitForSelector('.photo-prev.has-photo');
   await page.fill('#tf_mobile', '555-0199');
@@ -2443,7 +2489,7 @@ test('contacts: a contact photo survives export to .vcf, delete, and import back
 test('Seal as QR on a contact names the photo as not included, and the QR carries no photo reference', async () => {
   const { ctx, page, problems } = await newPage(); await createVault(page); await showEverything(page);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
-  await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.c3-stage').count()) await page.locator('.pickseg button').nth(1).click();
+  await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.cw-stage').count()) await page.locator('.pickseg button').nth(1).click();
   await page.locator('.modal-sheet .cats .btn', { hasText: 'Contact' }).click(); await page.waitForSelector('#f_name');
   await page.fill('#f_name', 'Quinn Photo'); await page.setInputFiles('input[aria-label="Choose a photo"]', { name: 'me.png', mimeType: 'image/png', buffer: png }); await page.waitForSelector('.photo-prev.has-photo');
   await page.fill('#tf_mobile', '555-0142');
@@ -2474,7 +2520,7 @@ test('v0.46.0: the 2FA field reads a setup QR from an image, refuses other QR co
   const qrPng = async (text) => Buffer.from((await page.evaluate(async (t) => { const { drawQR } = await import('./js/qr.js'); const c = document.createElement('canvas'); await drawQR(c, t, { scale: 6 }); return c.toDataURL('image/png'); }, text)).split(',')[1], 'base64');
   const uri = 'otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example';
   const good = await qrPng(uri), other = await qrPng('https://example.com/not-2fa');
-  await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.c3-stage').count()) await page.locator('.pickseg button').nth(1).click();
+  await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.cw-stage').count()) await page.locator('.pickseg button').nth(1).click();
   await page.locator('.modal-sheet .cats .btn', { hasText: 'Login' }).first().click(); await page.waitForSelector('#f_totp');
   assert.ok(await page.getByRole('button', { name: /Scan QR with camera/ }).count() && await page.getByRole('button', { name: /QR from image/ }).count(), 'both scan buttons');
   assert.match(await page.textContent('.totp-field'), /both sign-in steps in one place[\s\S]*separate authenticator app or on a security key[\s\S]*FAQ/);
@@ -2501,7 +2547,7 @@ test('v0.46.0: the 2FA field reads a setup QR from an image, refuses other QR co
 test('master password re-prompt: offered on every category; hides the item, its edit and its 2FA code until the master password is typed; wrong password refused; hides again; FAQ', async () => {
   const { ctx, page, problems } = await newPage(); await createVault(page); await showEverything(page);
   // every category's editor has the toggle under "Additional options"
-  await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.c3-stage').count()) await page.locator('.pickseg button').nth(1).click();
+  await page.getByRole('button', { name: '＋ New' }).click(); await page.waitForSelector('.modal-sheet'); if (await page.locator('.cw-stage').count()) await page.locator('.pickseg button').nth(1).click();
   const n = await page.locator('.modal-sheet .cats .btn').count(); assert.ok(n >= 28, 'categories: ' + n);
   for (let i = 0; i < n; i++) {
     const btn = page.locator('.modal-sheet .cats .btn').nth(i), label = (await btn.textContent()).trim();

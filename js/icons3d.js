@@ -1,5 +1,5 @@
 /* 3D icons: real three.js models (tools/icons3d-scene.js) rendered to transparent pictures in icons3d/, one per category.
-   They are used (1) as the objects on the "Choose a category" carousel cards and (2) for every category icon while
+   They are used (1) as the objects on the "Choose a category" wall tiles and (2) for every category icon while
    Settings → Appearance → Icon style is "3D live animated". The pictures are bundled with the app, so they work offline
    (the single-file copy carries them inside the file, like the NASA wallpapers). */
 

@@ -86,7 +86,7 @@ See [SECURITY.md](SECURITY.md) for the threat model and, importantly, what Vault
 | `index.html`, `css/`, `js/app.js` | shell, lock screen, navigation, auto-lock |
 | `js/gate-fx.js` | the "3D effects" button and panel on the sign-in / create screens (thickness, tilt, float, 3D switch) |
 | `js/space3d.js` | the 3D card space behind the sign-in, create, import and Home screens (CSS 3D orbits, no library) |
-| `js/carousel3d.js` | the 3D category carousel in the New item picker (CSS 3D transforms, one animation loop, no library) |
+| `js/catwall.js` | the "Choose a category" wall in the New item picker: every category at once as 3D tiles, with type-to-find (CSS 3D, no library) |
 | `js/views.js`, `js/tools.js`, `js/settings.js` | vault list / detail / editor / attachments; generator, health, QR, import-export; tabbed settings (sync, audit, about) |
 | `js/icons.js` | the built-in SVG icon set (one look on every device) |
 | `js/tour.js` | welcome splash, spotlight guided tour, help dialog |
