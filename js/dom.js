@@ -106,7 +106,7 @@ export function modal({ title, sub, body, actions = [], wide = false, onClose })
   stack.push(api);
   document.body.dataset.modal = '1';   // lets the page rest the 3D card space behind a dialog
   document.body.append(overlay);
-  const f = sheet.querySelector('[autofocus], input:not([type=hidden]):not([type=checkbox]), textarea, select');
+  const f = sheet.querySelector('[autofocus]') || sheet.querySelector('input:not([type=hidden]):not([type=checkbox]), textarea, select');   // an element that asks for the focus wins, even after a text field
   (f || sheet.querySelector('.btn') || sheet).focus();
   return api;
 }

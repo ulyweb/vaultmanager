@@ -13,7 +13,7 @@ import { POPULAR_SITES } from './lists.js';
 import { fmtDate, fmtDateTime, localDay, hostOf, safeHref, stamp, stampText } from './util.js';
 import { isFieldLocked, fieldValue } from './fieldlock.js';
 import { lockableField, lockedFieldRow, relockButton, seedView } from './secure-fields.js';
-import { categoryCarousel } from './carousel3d.js';
+import { categoryWall, pickerMode, setPickerMode } from './catwall.js';
 
 export const TYPE_ICON = Object.fromEntries(Object.entries(TYPE_META).map(([k, m]) => [k, m.icon]));
 
@@ -703,14 +703,9 @@ function photoInput(ctx, it, f) {
     h('p', { class: 'hint', text: 'Shown as the contact’s picture. It is shrunk to 512 px and stored encrypted, like any attachment.' }), err);
 }
 
-/* ---------- the "Choose a category" picker: a 3D carousel, or the plain grouped list ---------- */
+/* ---------- the "Choose a category" picker: the 3D wall (every category at once, js/catwall.js), or the plain grouped list ---------- */
 const CORE_FIELD_LABELS = { login: ['Username / email', 'Website', 'Password', 'One-time code'], note: ['Title', 'Content', 'Category', 'Expiration date', 'Access permissions'], card: ['Cardholder', 'Card number', 'Expiry', 'CVV', 'PIN'] };
-const PICKER_KEY = 'vaultmanager.picker';
-const pickerPref = () => { try { return localStorage.getItem(PICKER_KEY) || ''; } catch { return ''; } };
-const savePickerPref = (v) => { try { localStorage.setItem(PICKER_KEY, v); } catch { /* private window: just not remembered */ } };
 const reducedMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-/* 3D unless the person chose the list, or has animations off / asks for reduced motion and never chose 3D */
-const carouselWanted = () => pickerPref() === '3d';   // the list is the default; the 3D carousel when someone chooses it (remembered)
 
 export function newItemMenu(ctx, opts = {}) {
   const pick = (k) => h('button', { class: 'btn', on: { click: () => { ctx.closeModals(); editItem(ctx, null, k, { fromPicker: true }); } } }, h('span', { class: 'icn', text: TYPE_ICON[k] }), ' ' + TYPES[k]);
@@ -719,19 +714,19 @@ export function newItemMenu(ctx, opts = {}) {
   const body = h('div', { class: 'picker' });
   let car = null, mode = '';
   const toggle = (m) => h('div', { class: 'seg pickseg', role: 'group', 'aria-label': 'How to show the categories' },
-    ['3d', 'list'].map((v) => h('button', { type: 'button', 'aria-pressed': String(v === m), class: v === m ? 'on' : '', on: { click: () => { savePickerPref(v); render(v); focusPicker(); } } }, v === '3d' ? '{{sparkles}} 3D' : '{{menu}} List')));
+    ['wall', 'list'].map((v) => h('button', { type: 'button', 'aria-pressed': String(v === m), class: v === m ? 'on' : '', on: { click: () => { setPickerMode(v); render(v); focusPicker(); } } }, v === 'wall' ? '{{sparkles}} 3D' : '{{menu}} List')));
   const render = (m) => {
     if (car) { car.destroy(); car = null; }
     mode = m; clear(body);
-    if (m === '3d') {
-      car = categoryCarousel({ cards, groups: GROUPS, still: reducedMotion(), onPick: (k) => { ctx.closeModals(); editItem(ctx, null, k, { fromPicker: true }); }, start: Math.max(0, cards.findIndex((c) => c.key === opts.start)) });
-      body.append(toggle(m), car.el);
+    if (m === 'wall') {
+      car = categoryWall({ cards, groups: GROUPS, still: reducedMotion(), onPick: (k) => { ctx.closeModals(); editItem(ctx, null, k, { fromPicker: true }); }, start: opts.start || '', lead: toggle(m) });
+      body.append(car.el);
     } else body.append(toggle(m), grid());
   };
   /* after switching, the keyboard lands on the new view (the clicked switch was just replaced, and Safari never focuses a clicked button):
-     the ring, so the arrow keys spin it at once, or the first category in the list */
+     the wall's search box (so typing narrows it at once), or the first category in the list */
   const focusPicker = () => { if (car) car.focus(); else { const b = body.querySelector('.cats .btn'); if (b) b.focus({ preventScroll: true }); } };
-  render(carouselWanted() ? '3d' : 'list');
+  render(pickerMode());   // the 3D wall unless this device chose the list (Settings → Layout can reset it)
   modal({ title: 'Choose a category', sub: Object.keys(TYPES).length + ' categories. Every one can also hold attachments, notes, tags and custom fields', wide: true, body, actions: [{ label: 'Cancel' }], onClose: () => { if (car) { car.destroy(); car = null; } } });
 }
 

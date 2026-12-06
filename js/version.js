@@ -1,6 +1,6 @@
 /* Application version, data-format versions and changelog (shown in Settings → About). */
 
-export const APP_VERSION = '0.50.0';
+export const APP_VERSION = '0.51.0';
 export const APP_NAME = 'VaultManager';
 export const REPO_URL = 'https://github.com/ulyweb/vaultmanager';
 
@@ -17,6 +17,12 @@ export const FORMATS = [
 ];
 
 export const CHANGELOG = [
+  { v: '0.51.0', date: '2026-12-06', notes: [
+    '＋ New now opens the “Choose a category” wall: all 29 categories at once as 3D tiles on a gently curved wall, grouped by section. It replaces the 3D carousel, which showed one card at a time',
+    'Type to find: “card” leaves Payment, Voter, Library and Picture ID card; Enter creates the first match. When no name matches it looks at the fields (“cvv” finds Payment card)',
+    'Pointing at a tile (or moving to it with the arrow keys) lifts it toward you and shows the fields that kind of item holds; one click creates it',
+    'The wall is the default; List is still one click away at the top of the window and is remembered on this device. Settings → Dock & menu bar → “Choose a category” window shows the choice and has a Reset back to the wall',
+  ] },
   { v: '0.50.0', date: '2026-11-30', notes: [
     'The 3D card space is now real 3D: where your browser can, the cards behind the sign-in, create and Home screens are drawn with three.js (WebGL): thick, rounded, glossy cards with their 3D icons, lit by your accent colour, leaning with the pointer. Card thickness, 3D tilt and card float apply to them as before.',
     'three.js runs in a separate Web Worker that cannot see the page or your vault; it gets only the card pictures (category names and icons) and the look settings. It is downloaded only when you switch the 3D card space on, holds still for “reduce motion”, and stops on the item pages.',
