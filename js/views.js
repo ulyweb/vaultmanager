@@ -13,7 +13,7 @@ import { POPULAR_SITES } from './lists.js';
 import { fmtDate, fmtDateTime, localDay, hostOf, safeHref, stamp, stampText } from './util.js';
 import { isFieldLocked, fieldValue } from './fieldlock.js';
 import { lockableField, lockedFieldRow, relockButton, seedView } from './secure-fields.js';
-import { categoryCarousel } from './carousel3d.js';
+import { categoryWall } from './catwall.js';
 
 export const TYPE_ICON = Object.fromEntries(Object.entries(TYPE_META).map(([k, m]) => [k, m.icon]));
 
@@ -703,7 +703,7 @@ function photoInput(ctx, it, f) {
     h('p', { class: 'hint', text: 'Shown as the contact’s picture. It is shrunk to 512 px and stored encrypted, like any attachment.' }), err);
 }
 
-/* ---------- the "Choose a category" picker: a 3D carousel, or the plain grouped list ---------- */
+/* ---------- the "Choose a category" picker: the 3D wall (every category at once, js/catwall.js), or the plain grouped list ---------- */
 const CORE_FIELD_LABELS = { login: ['Username / email', 'Website', 'Password', 'One-time code'], note: ['Title', 'Content', 'Category', 'Expiration date', 'Access permissions'], card: ['Cardholder', 'Card number', 'Expiry', 'CVV', 'PIN'] };
 const PICKER_KEY = 'vaultmanager.picker';
 const pickerPref = () => { try { return localStorage.getItem(PICKER_KEY) || ''; } catch { return ''; } };
@@ -724,12 +724,12 @@ export function newItemMenu(ctx, opts = {}) {
     if (car) { car.destroy(); car = null; }
     mode = m; clear(body);
     if (m === '3d') {
-      car = categoryCarousel({ cards, groups: GROUPS, still: reducedMotion(), onPick: (k) => { ctx.closeModals(); editItem(ctx, null, k, { fromPicker: true }); }, start: Math.max(0, cards.findIndex((c) => c.key === opts.start)) });
-      body.append(toggle(m), car.el);
+      car = categoryWall({ cards, groups: GROUPS, still: reducedMotion(), onPick: (k) => { ctx.closeModals(); editItem(ctx, null, k, { fromPicker: true }); }, start: opts.start || '', lead: toggle(m) });
+      body.append(car.el);
     } else body.append(toggle(m), grid());
   };
   /* after switching, the keyboard lands on the new view (the clicked switch was just replaced, and Safari never focuses a clicked button):
-     the ring, so the arrow keys spin it at once, or the first category in the list */
+     the wall's search box (so typing narrows it at once), or the first category in the list */
   const focusPicker = () => { if (car) car.focus(); else { const b = body.querySelector('.cats .btn'); if (b) b.focus({ preventScroll: true }); } };
   render(carouselWanted() ? '3d' : 'list');
   modal({ title: 'Choose a category', sub: Object.keys(TYPES).length + ' categories. Every one can also hold attachments, notes, tags and custom fields', wide: true, body, actions: [{ label: 'Cancel' }], onClose: () => { if (car) { car.destroy(); car = null; } } });
