@@ -42,6 +42,7 @@ If a rule could not be met, say which one and why, before anything else.
 - `js/shamir.js`, `js/family.js`: password splitting and family recovery
 - `js/totp.js`: 2FA secrets and codes
 - `js/blobs.js`, `js/filecrypt-ui.js`: encrypted files and attachments
+- `js/snapshots.js`: snapshots (encrypted restore points on this device) and rolling the vault back
 - `js/profiles.js`, `js/profile-ui.js`: profile creation, export and import
 - `js/selftest.js`: the known-answer tests that prove the crypto is right
 - `sw.js`: the offline cache (what the browser keeps and serves)

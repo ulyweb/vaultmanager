@@ -256,6 +256,10 @@ function backupTab(ctx) {
 
 /* ---------- "Which export do I need?" — shown on Import & export, in Settings and in Help ---------- */
 export const BACKUP_KINDS = [
+  { k: 'snapshot', icon: '{{history}}', name: 'Snapshot', ext: 'on this device', tag: 'Undo', cls: '',
+    has: 'The whole vault as it was at one moment: every item, the trash, attached files, settings & look, audit trail, profile name & picture. Taken daily and before big changes, or when you press the button.',
+    use: 'Undoing a mistake — a bad import, a sync gone wrong, emptying the trash. Roll back in one step: same profile, same password, nothing to import. Not a backup: it is lost with this device or its browser data.',
+    where: 'Settings → General → Snapshots' },
   { k: 'profile', icon: '{{contact}}', name: 'Whole profile', ext: '.vmprofile', tag: 'Everything', cls: 'accent',
     has: 'Profile name & picture, every item, attachments, settings & look, audit trail. Your sync token and passkeys are left out on purpose.',
     use: 'A complete safety copy, or moving to a new device or browser. Restored as a NEW profile — also possible on the very first sign-in screen (“Import a profile backup”).',
@@ -309,7 +313,7 @@ export function renderData(ctx) {
 
   return page('Import & export', 'Move data in and out. Encrypted backups are the safe way; plaintext files are for migrating only.', fileCryptPanel(ctx), contactsPanel(ctx),
     h('div', { class: 'panel pad' }, h('h3', { text: 'Which one do I need?' }),
-      h('p', { class: 'hint', text: 'Settings → General and this page offer different things. In short: the WHOLE PROFILE is the complete copy (profile + passwords + settings); the DATABASE BACKUP is just the passwords.' }), backupGuide()),
+      h('p', { class: 'hint', text: 'Settings → General and this page offer different things. In short: a SNAPSHOT is an undo point kept on this device; the WHOLE PROFILE is the complete copy to keep somewhere else (profile + passwords + settings); the DATABASE BACKUP is just the passwords.' }), backupGuide()),
     h('div', { class: 'panel pad' }, h('h3', { text: 'Whole profile (profile + passwords + settings)' }),
       h('p', { class: 'hint', text: 'One encrypted .vmprofile file with everything. Import it on any device — even on the sign-in screen of a brand-new install — to get this profile back as a new profile.' }),
       h('div', { class: 'row wrap' }, h('button', { class: 'btn primary', on: { click: () => ctx.exportProfile() } }, '{{download}} Export whole profile…'), h('button', { class: 'btn', on: { click: () => ctx.importProfile(async (p) => { toast('Imported “' + p.name + '”. Lock and pick it on the sign-in screen.'); }) } }, '{{importfile}} Import a profile…'))),

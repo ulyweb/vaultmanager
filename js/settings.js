@@ -12,7 +12,8 @@ import { wipe } from './crypto.js';
 import { exportSyncFile, importSyncFile, validateSyncPassphrase } from './sync.js';
 import { APP_NAME, APP_VERSION, CHANGELOG, FORMATS, REPO_URL } from './version.js';
 import { KEY } from './vault.js';
-import { fmtDate, fmtInt, stamp } from './util.js';
+import { fmtDate, fmtDateTime, fmtInt, stamp } from './util.js';
+import { SNAP_KEEP, SNAP_REASONS } from './snapshots.js';
 import { canOfferCopy, saveOfflineCopy, OFFLINE_NAME } from './offline.js';
 import { enabled as adminEnabled } from './admin.js';
 import { avatarPicker } from './profile-ui.js';
@@ -58,6 +59,76 @@ function installPanel(ctx) {
     status);
 }
 
+/* ======================= Snapshots (restore points on this device — snapshots.js) ======================= */
+const SNAP_KIND = { daily: 'Daily', manual: 'Yours', safety: 'Automatic' };
+export const snapTitle = (e) => (e.kind === 'manual' ? e.label || 'Snapshot you took' : e.kind === 'daily' ? 'Daily snapshot' : SNAP_REASONS[e.reason] || 'Automatic snapshot');
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+function snapshotsPanel(ctx, set) {
+  const { store } = ctx, s = store.settings, month = 30 * 864e5;
+  const list = h('div', { class: 'snaplist' }), err = h('p', { class: 'err', role: 'alert' });
+  const lb = s.lastBackup, stale = !lb || Date.now() - lb > month;
+  const reminder = h('p', { class: 'note' + (stale ? ' warn' : ''), 'data-snap': 'reminder', text: lb
+    ? `Last backup file made here: ${fmtDateTime(lb)}.` + (stale ? ' That was over a month ago — make a new one with “Export whole profile” below.' : '')
+    : 'No backup file has been made from this device yet. Snapshots are lost if this device or its browser data is lost, so keep a backup file too (“Export whole profile” below).' });
+  const draw = async () => {
+    let rows;
+    try { rows = await store.snaps.list(); } catch (e) { clear(list); err.textContent = e.message; return; }
+    clear(list);
+    if (store.snaps.lastError) err.textContent = 'The last automatic snapshot could not be saved: ' + store.snaps.lastError;
+    if (!rows.length) { list.append(h('p', { class: 'hint', text: 'No snapshots yet. One is taken automatically each day you unlock, or press “Take a snapshot now”.' })); return; }
+    for (const e of rows) {
+      const when = fmtDateTime(e.at);
+      list.append(h('div', { class: 'snap', 'data-kind': e.kind, 'data-reason': e.reason || null },
+        h('div', { class: 'snap-main' },
+          h('div', { class: 'snap-top' }, h('b', { class: 'snap-name', text: snapTitle(e) }), h('span', { class: 'chip', text: SNAP_KIND[e.kind] || e.kind })),
+          h('div', { class: 'hint snap-meta', text: `${when} · ${plural(e.items, 'item')}${e.trash ? ` + ${e.trash} in the trash` : ''} · ${plural(e.files, 'attached file')}` })),
+        h('div', { class: 'row wrap snap-acts' },
+          h('button', { class: 'btn sm', 'aria-label': 'Roll back to the snapshot from ' + when, on: { click: () => rollback(e) } }, '{{undo}} Roll back…'),
+          h('button', { class: 'btn sm', 'aria-label': 'Save the snapshot from ' + when + ' as a backup file', on: { click: () => ctx.exportProfile({ snapshot: e }) } }, '{{download}} Save as file…'),
+          h('button', { class: 'btn sm danger', 'aria-label': 'Delete the snapshot from ' + when, on: { click: () => remove(e) } }, '{{trash}}'))));
+    }
+  };
+  const rollback = async (e) => {
+    const syncing = s.sync && s.sync.method && s.sync.method !== 'off';
+    if (!(await confirmDialog({ title: 'Roll back to this snapshot?', okLabel: 'Roll back', danger: true,
+      text: `Your vault goes back to exactly how it was on ${fmtDateTime(e.at)}: ${plural(e.items, 'item')}, the trash, attached files, settings and look. Changes made since then are undone. What you have now is saved as a snapshot first (“Before a roll back”), so you can undo this. Your master password, recovery key and passkeys stay the same.`
+        + (syncing ? ' Sync is on: changes your other devices made since then can come back with the next sync.' : '') }))) return;
+    err.textContent = '';
+    try {
+      const r = await store.snaps.restore(e.id);
+      if (r.profile && r.profile.name) ctx.updateProfile(r.profile.avatar ? { name: r.profile.name, avatar: r.profile.avatar } : { name: r.profile.name });
+      ctx.applyTheme(); ctx.refresh();
+      toast(`Rolled back to ${fmtDateTime(r.at)} — ${plural(r.items, 'item')}.` + (r.missing ? ` ${plural(r.missing, 'attached file')} could not be brought back.` : '') + ' To undo it, roll back to “Before a roll back”.', 'ok', 8000);
+    } catch (x) { err.textContent = x.message; }
+  };
+  const remove = async (e) => {
+    if (!(await confirmDialog({ title: 'Delete this snapshot?', text: `The snapshot from ${fmtDateTime(e.at)} is removed from this device. Your vault does not change.`, okLabel: 'Delete', danger: true }))) return;
+    try { await store.snaps.remove(e.id); toast('Snapshot deleted'); } catch (x) { err.textContent = x.message; }
+    draw();
+  };
+  const takeNow = () => {
+    const name = h('input', { class: 'inp', maxlength: '60', autocomplete: 'off', placeholder: 'For example: before cleaning up', 'aria-label': 'Snapshot name' });
+    const merr = h('p', { class: 'err', role: 'alert' });
+    const m = modal({ title: 'Take a snapshot now', wide: false,
+      body: h('div', null, h('p', { class: 'hint', text: 'Saves the whole vault as it is right now, on this device. Snapshots you take yourself are kept until you delete them.' }), field('Name (optional)', name), merr),
+      actions: [{ label: 'Cancel' }, { label: 'Take snapshot', kind: 'primary', close: false, onClick: async (ev) => {
+        ev.target.disabled = true; merr.textContent = '';
+        try { await store.snaps.take('manual', { label: name.value }); m.close(); toast('Snapshot saved on this device'); draw(); }
+        catch (x) { merr.textContent = x.message; ev.target.disabled = false; }
+        return false;
+      } }] });
+  };
+  draw();
+  return panel('Snapshots',
+    h('p', { class: 'hint', text: 'Restore points of your whole vault, kept on this device: every item (including the trash and each item’s history), attached files, settings and look, the audit trail, and the profile name and picture. Rolling back takes one step — same profile, same master password, nothing to import.' }),
+    h('p', { class: 'hint', text: `Kept: one a day for the last ${SNAP_KEEP.daily} days plus one a week for ${SNAP_KEEP.weekly} more weeks, the last ${SNAP_KEEP.safety} taken right before big changes, and up to ${SNAP_KEEP.manual} you take yourself. A snapshot is not a backup: it is lost with this device or its browser data. Something you delete forever stays in older snapshots until they are removed.` }),
+    store.snaps.kept ? null : h('p', { class: 'note warn', text: 'This browser is not keeping data between visits (a private window?), so snapshots last only until this tab is closed.' }),
+    reminder,
+    chk('Take snapshots automatically: once a day, and right before an import, a sync, emptying the trash or deleting something forever', s.snapAuto !== false, (v) => set('snapAuto', v, 'Automatic snapshots')),
+    h('div', { class: 'row wrap' }, h('button', { class: 'btn primary', on: { click: takeNow } }, '{{camera}} Take a snapshot now'), h('button', { class: 'btn', on: { click: () => ctx.exportProfile() } }, '{{download}} Export whole profile…')),
+    err, list);
+}
+
 /* ======================= General ======================= */
 function general(ctx) {
   const { store } = ctx, s = store.settings;
@@ -72,6 +143,7 @@ function general(ctx) {
     panel('Trash',
       field('Delete trashed items permanently after', sel(s.trashDays, [[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'Never (I will empty it myself)']], (v) => set('trashDays', +v, 'Trash retention')), 'Trashed items (and their attachments) are removed for good at your next unlock after this time.')),
     installPanel(ctx),
+    snapshotsPanel(ctx, set),
     panel('Backup & profile', h('p', { class: 'hint', text: 'Two places offer exports. This one is for the WHOLE PROFILE; Tools → Import & export also has the passwords-only database backup, sync files and CSV.' }),
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn sm', on: { click: () => ctx.exportProfile() } }, '{{download}} Export whole profile…'),

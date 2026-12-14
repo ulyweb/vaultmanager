@@ -702,6 +702,15 @@ html[data-icons=vivid][data-fxanim=on] .ico[data-n=star] svg, html[data-icons=vi
 .bcard { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--raise, transparent); }
 .bcard p { margin: 4px 0; font-size: 12.5px; } .bcard .hint { font-size: 11px; }
 .bhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .bhead code { color: var(--muted); font-size: 11px; } .bhead .chip { margin-left: auto; }
+/* Snapshots (Settings → General): one row per restore point */
+.snaplist { display: grid; gap: 8px; margin-top: 10px; }
+.snap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--raise, transparent); }
+.snap-main { flex: 1 1 240px; min-width: 0; }
+.snap-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.snap-name { overflow-wrap: anywhere; }
+.snap-meta { margin: 3px 0 0; }
+.snap[data-kind=manual] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.snap-acts { gap: 6px; margin: 0; }
 .bico { display: inline-grid; place-items: center; width: 1.4em; }
 .sublbl { display: block; margin: 8px 0 2px; font-size: 12px; color: var(--muted); }
 

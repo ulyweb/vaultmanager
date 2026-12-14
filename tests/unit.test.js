@@ -1140,3 +1140,160 @@ test('a new vault starts with the dark theme; a saved theme is kept', async () =
   assert.equal(S.settings.theme, 'dark');
   S.settings.theme = 'light'; await S.save(); S.lock(); await S.unlock({ password: 'correct horse battery' }); assert.equal(S.settings.theme, 'light', 'an existing choice is not overwritten');
 });
+
+/* ---------- v0.52.0: snapshots (js/snapshots.js) ---------- */
+import { pruneList, SNAP_KEEP, isSnapKey } from '../js/snapshots.js';
+const snapKeys = async (blobs, v) => (await blobs.keys()).filter((k) => isSnapKey(v.session.id, k));
+const has = (u8, s) => Buffer.from(u8).includes(Buffer.from(s));
+
+test('snapshots: take, roll back in place with files, undo, survive lock and a password change, ciphertext only', async () => {
+  const { v, st, blobs } = await mk('snapshot test password'); v.autoSnap = true;
+  const it = newItem('login', { name: 'Bank', password: 'hunter2-SECRET-old' }); await v.add(it);
+  const att = await v.addAttachment(it.id, { name: 'scan.png', type: 'image/png', bytes: bytesOf(3000) });
+  const s1 = await v.snaps.take('manual', { label: '  before\u0007 cleanup  ' });
+  assert.equal(s1.label, 'before cleanup'); assert.equal(s1.items, 1); assert.equal(s1.files, 1); assert.equal(s1.missing, 0);
+  // a second snapshot with the same file shares it instead of copying it
+  const filesBefore = (await snapKeys(blobs, v)).filter((k) => k.includes(':snapf:')).length;
+  await v.snaps.take('manual'); assert.equal((await snapKeys(blobs, v)).filter((k) => k.includes(':snapf:')).length, filesBefore);
+  // everything stored for snapshots is ciphertext
+  for (const k of await snapKeys(blobs, v)) { const r = await blobs.get(k); assert.ok(!has(r.ct, 'hunter2-SECRET-old') && !has(r.ct, 'Bank'), 'snapshot ' + k + ' must be encrypted'); }
+  // change everything: password, file, item gone for good (a safety snapshot is taken before emptying the trash)
+  await v.update(it.id, { password: 'hunter2-SECRET-new' }); await v.removeAttachment(it.id, att.id);
+  await v.trash(it.id); await v.emptyTrash();
+  assert.equal(v.items.length, 0); assert.equal(await blobs.get(v.session.id + ':' + att.id), null);
+  assert.deepEqual((await v.snaps.list()).map((e) => e.kind + '/' + e.reason), ['safety/trash', 'manual/', 'manual/']);
+  // the master password changes: snapshots still open (same inner key), and the roll back does not change the password
+  await v.changePassword('snapshot test password', 'a brand new master password'); v.lock();
+  const w = new VaultStore(st, undefined, blobs); w.autoSnap = true; await w.unlock({ password: 'a brand new master password' });
+  assert.equal((await w.snaps.list()).length, 3, 'the vault clean-up on unlock keeps snapshot files');
+  const r = await w.snaps.restore(s1.id);
+  assert.equal(r.items, 1); assert.equal(r.files, 1); assert.equal(r.missing, 0); assert.ok(r.undo);
+  assert.equal(w.items[0].password, 'hunter2-SECRET-old');
+  assert.deepEqual(Array.from((await w.readAttachment(it.id, att.id)).bytes), Array.from(bytesOf(3000)));
+  assert.match(w.data.audit[0].m, /Rolled back to the snapshot/);
+  w.lock(); const x = new VaultStore(st, undefined, blobs); await x.unlock({ password: 'a brand new master password' });
+  assert.equal(x.items[0].password, 'hunter2-SECRET-old', 'the roll back is saved');
+  await assert.rejects(() => new VaultStore(st, undefined, blobs).unlock({ password: 'snapshot test password' }), /bad-secret/);
+  // undo the roll back
+  x.autoSnap = true; await x.snaps.restore(r.undo); assert.equal(x.items.length, 0);
+  // removing the profile removes its snapshots too
+  await x.wipe(); assert.equal((await blobs.keys()).length, 0);
+});
+
+test('snapshots: damaged, swapped, truncated or foreign data is refused and changes nothing', async () => {
+  const { v, blobs } = await mk('snapshot tamper password');
+  await v.add(newItem('login', { name: 'Keep me', password: 'p' }));
+  const a = await v.snaps.take('manual'), b = await v.snaps.take('manual', { label: 'b' });
+  const id = v.session.id, recA = await blobs.get(id + ':snap:' + a.id), recB = await blobs.get(id + ':snap:' + b.id);
+  const before = JSON.stringify(v.data.items);
+  const refused = async (re) => { await assert.rejects(() => v.snaps.restore(a.id), re); assert.equal(JSON.stringify(v.data.items), before, 'nothing changed'); };
+  await blobs.put(id + ':snap:' + a.id, { iv: recA.iv, ct: Uint8Array.from(recA.ct, (x, i) => (i === 9 ? x ^ 1 : x)) }); await refused(/damaged or was changed/);   // one bit flipped
+  await blobs.put(id + ':snap:' + a.id, recB); await refused(/damaged or was changed/);                                                                        // another snapshot put in its place
+  await blobs.put(id + ':snap:' + a.id, { iv: recA.iv, ct: recA.ct.slice(0, 40) }); await refused(/damaged or was changed/);                                    // truncated
+  await blobs.put(id + ':snap:' + a.id, { iv: new Uint8Array(12), ct: new Uint8Array(0) }); await refused(/damaged or was changed/);                             // empty
+  await blobs.del(id + ':snap:' + a.id); await refused(/no longer on this device/);
+  await assert.rejects(() => v.snaps.restore('../index'), /Unknown snapshot/);
+  await assert.rejects(() => v.snaps.restore(''), /Unknown snapshot/);
+  // an attachment record or the vault record cannot be passed off as a snapshot (separate encryption domain)
+  const it = v.items[0]; const att = await v.addAttachment(it.id, { name: 'f', type: 'text/plain', bytes: bytesOf(50) });
+  await blobs.put(id + ':snap:' + a.id, await blobs.get(id + ':' + att.id)); await assert.rejects(() => v.snaps.restore(a.id), /damaged or was changed/);
+  // a snapshot file swapped for another file's record fails when that file is read after the roll back
+  // the snapshot list from another vault is refused for listing, and replaced (not trusted) when a new snapshot is taken
+  const { v: other, blobs: ob } = await mk('the other vault password'); await other.snaps.take('manual');
+  await blobs.put(id + ':snap:index', await ob.get(other.session.id + ':snap:index'));
+  await assert.rejects(() => v.snaps.list(), /damaged or was changed/);
+  const c = await v.snaps.take('manual', { label: 'fresh' });
+  assert.deepEqual((await v.snaps.list()).map((e) => e.id), [c.id], 'the bad list was replaced');
+  assert.equal((await snapKeys(blobs, v)).filter((k) => k.includes(':snap:') && !k.endsWith(':index')).length, 1, 'what the old list pointed to was cleaned up');
+  // a locked vault cannot take, list or roll back
+  v.lock();
+  await assert.rejects(() => v.snaps.take('manual'), /locked/); await assert.rejects(() => v.snaps.list(), /locked/); await assert.rejects(() => v.snaps.restore(c.id), /locked/);
+});
+
+test('snapshots: keep rules (7 days + 4 weeks, 5 safety, every manual), the manual limit, and no duplicates', async () => {
+  const day = 864e5, now = new Date(2026, 11, 14, 12).getTime();
+  const list = [];
+  for (let i = 0; i < 60; i++) list.push({ id: 'd' + i, kind: 'daily', at: now - i * day });
+  for (let i = 0; i < 9; i++) list.push({ id: 's' + i, kind: 'safety', at: now - i * 3600e3 });
+  for (let i = 0; i < 3; i++) list.push({ id: 'm' + i, kind: 'manual', at: now - i * 90 * day });
+  const kept = pruneList(list);
+  const daily = kept.filter((e) => e.kind === 'daily');
+  assert.deepEqual(daily.slice(0, SNAP_KEEP.daily).map((e) => e.id), ['d0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6']);
+  assert.equal(daily.length, SNAP_KEEP.daily + SNAP_KEEP.weekly, '7 days, then exactly 4 weekly ones');
+  const monday = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
+  const weeks = daily.map((e) => monday(e.at)), older = weeks.slice(SNAP_KEEP.daily);
+  assert.equal(new Set(older).size, SNAP_KEEP.weekly, 'one per week');
+  assert.ok(older.every((w) => !weeks.slice(0, SNAP_KEEP.daily).includes(w)), 'the weekly ones are from weeks the 7 days do not cover');
+  for (const e of daily.slice(SNAP_KEEP.daily)) assert.equal(e.at, Math.max(...list.filter((x) => x.kind === 'daily' && monday(x.at) === monday(e.at)).map((x) => x.at)), 'the newest of its week');
+  assert.ok(Math.min(...daily.map((e) => e.at)) > now - 42 * day, 'nothing older than 6 weeks');
+  assert.deepEqual(kept.filter((e) => e.kind === 'safety').map((e) => e.id), ['s0', 's1', 's2', 's3', 's4']);
+  assert.equal(kept.filter((e) => e.kind === 'manual').length, 3, 'your own snapshots are never removed automatically');
+  for (let i = 1; i < kept.length; i++) assert.ok(kept[i - 1].at >= kept[i].at, 'newest first');
+  // the manual limit
+  const { v } = await mk('snapshot limit password');
+  for (let i = 0; i < SNAP_KEEP.manual; i++) await v.snaps.take('manual');
+  await assert.rejects(() => v.snaps.take('manual'), /Delete one first/);
+  // automatic kinds are not repeated when nothing changed
+  const d = await v.snaps.take('daily'); assert.equal(d.reused, true);
+  await v.add(newItem('note', { name: 'changed' })); const d2 = await v.snaps.take('daily'); assert.ok(!d2.reused);
+});
+
+test('snapshots: safety snapshots before import, sync, emptying the trash and deleting forever — only when switched on', async () => {
+  const { v, blobs } = await mk('safety snapshot password');
+  const item = newItem('login', { name: 'One', password: 'pw-one' }); await v.add(item);
+  // a bare store (unit tests, imports into a new profile) takes none
+  await v.mergeItems([newItem('login', { name: 'Imported', password: 'x' })]).save;
+  assert.equal((await snapKeys(blobs, v)).length, 0);
+  v.autoSnap = true;
+  const r = v.mergeItems([newItem('login', { name: 'Imported 2', password: 'y' })]); await r.save;
+  const list = await v.snaps.list(); assert.deepEqual(list.map((e) => e.reason), ['import']);
+  assert.equal(list[0].items, 2, 'the copy was made before the import added anything');
+  // sync: a bundle from another device
+  const { v: o } = await mk('other device password'); await o.add(newItem('note', { name: 'From the other device' }));
+  await v.applyRemote(await o.buildBundle()); assert.equal((await v.snaps.list())[0].reason, 'sync');
+  for (let i = 0; i < 2; i++) await v.applyRemote(await o.buildBundle());   // the first sync added an item and the second records when each field was seen, so both changed the vault
+  const n = (await v.snaps.list()).length; await v.applyRemote(await o.buildBundle());
+  assert.equal((await v.snaps.list()).length, n, 'nothing changed since the last one, so no new copy');
+  await v.trash(item.id); await v.purge(item.id); assert.equal((await v.snaps.list())[0].reason, 'delete');
+  // switched off in Settings
+  v.settings.snapAuto = false; const m = (await v.snaps.list()).length;
+  await v.mergeItems([newItem('login', { name: 'Imported 3', password: 'z' })]).save; await v.trash(v.items[0].id); await v.emptyTrash();
+  assert.equal((await v.snaps.list()).length, m);
+  assert.equal(await v.snaps.daily(), null);
+  v.settings.snapAuto = true; const dl = await v.snaps.daily(); assert.equal(dl.kind, 'daily'); assert.equal(await v.snaps.daily(), null, 'once a day');
+});
+
+test('snapshots: a snapshot saved as a backup file holds the vault as it was then', async () => {
+  const { v } = await mk('snapshot export password'); v.snaps.profileInfo = () => ({ name: 'Uly', avatar: { type: 'emoji', value: '🦊' } });
+  const it = newItem('login', { name: 'Then', password: 'old-pass' }); await v.add(it);
+  await v.addAttachment(it.id, { name: 'a.txt', type: 'text/plain', bytes: bytesOf(64) });
+  const s = await v.snaps.take('manual'); await v.update(it.id, { name: 'Now', password: 'new-pass' });
+  assert.equal(v.settings.lastBackup, 0);
+  const text = await v.exportSnapshotProfile(s.id, 'a backup password here');
+  assert.ok(v.settings.lastBackup > 0, 'counts as a backup file');
+  const back = await decryptProfile(text, 'a backup password here');
+  assert.equal(back.kind, 'profile'); assert.equal(back.name, 'Uly');
+  assert.equal(back.items[0].name, 'Then'); assert.equal(back.items[0].password, 'old-pass');
+  assert.equal(Object.keys(back.attachments).length, 1);
+  await assert.rejects(() => decryptProfile(text, 'the wrong password!'));
+  assert.equal(v.items[0].name, 'Now', 'saving a file does not change the vault');
+});
+
+test('snapshots: a roll back keeps what describes this device; a failed export is not counted as a backup; a locked vault cannot be rolled back', async () => {
+  const { v } = await mk('device facts password');
+  await v.add(newItem('login', { name: 'A' })); const s = await v.snaps.take('manual');
+  v.settings.lastBackup = 1797000000000; v.settings.snapAuto = false; v.settings.sync.passphrase = 'current sync passphrase';
+  await v.snaps.restore(s.id);
+  assert.equal(v.settings.lastBackup, 1797000000000, 'the last backup date is a fact about this device, not the vault');
+  assert.equal(v.settings.snapAuto, false, 'the automatic-snapshot switch is not rolled back');
+  assert.equal(v.settings.sync.passphrase, 'current sync passphrase', 'the sync settings are not rolled back');
+  // an export that fails does not count as a backup
+  v.settings.lastBackup = 0;
+  await assert.rejects(() => v.exportProfile('a backup password here', { iterations: 1 }), /out of range/);
+  await assert.rejects(() => v.exportEncrypted('a backup password here', { iterations: 1 }), /out of range/);
+  await assert.rejects(() => v.exportSnapshotProfile(s.id, 'a backup password here', { iterations: 1 }), /out of range/);
+  assert.equal(v.settings.lastBackup, 0);
+  // the vault locked in the middle of a roll back: nothing is put back into a locked store
+  const data = v.data; v.lock();
+  assert.throws(() => { v.data = data; v.session = null; v._replaceData(data); }, /locked/);
+});

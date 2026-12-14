@@ -44,10 +44,17 @@ const memoryStorage = () => ({ _m: new Map(), getItem(k) { return this._m.get(k)
 const env = { storage: storage || memoryStorage(), blobs: createBlobStore(), profiles: null };
 env.profiles = new Profiles(env.storage);
 let store = null;   // the CURRENT profile's vault (one profile = one completely separate vault)
+/* Every store the app works with (opened, or just created on the sign-in screen): safety snapshots right before imports,
+   syncs, emptying the trash and deleting forever, and snapshots that remember the profile's name and picture. */
+function wireStore(st) {
+  st.autoSnap = true;
+  st.snaps.profileInfo = () => { const p = env.profiles.get(ctx.S.profileId); return p ? { name: p.name, avatar: p.avatar } : null; };
+  return st;
+}
 /* Point the app at a profile (or at an empty placeholder when none exists yet). Nothing is decrypted here. */
 function openProfile(id) {
   const k = id ? keysFor(id) : null;
-  store = new VaultStore(env.storage, k ? k.vault : 'vaultmanager.vault.new', env.blobs, k ? k.fails : 'vaultmanager.fails.new');
+  store = wireStore(new VaultStore(env.storage, k ? k.vault : 'vaultmanager.vault.new', env.blobs, k ? k.fails : 'vaultmanager.fails.new'));
   ctx.S.profileId = id || null;
   const cos = loadCosmetic(env.storage, keysFor(id || 'main').look);
   bootLook = normalizeLook((cos && cos.look) || {}); bootTheme = (cos && cos.theme) || 'dark';
@@ -78,7 +85,7 @@ const ctx = {
     return n;
   },
   contactAdmin: () => contactAdminDialog(),
-  exportProfile: () => exportProfileDialog(ctx),
+  exportProfile: (opt) => exportProfileDialog(ctx, opt),
   importProfile: (onDone) => importProfileDialog(ctx, { onDone }),
   look: () => curLook(), setLook, setTheme, newItem: () => newItemMenu(ctx),
   showItem(id) {
@@ -192,6 +199,7 @@ function onUnlocked(note) {
   ctx.S.lastView = null;
   if (ctx.S.pendingLook) { store.settings.look = normalizeLook({ ...store.settings.look, ...ctx.S.pendingLook }); ctx.S.pendingLook = null; saveSoon(); }   // 3D tweaks made on the sign-in screen
   applyTheme(); armAutolock(); draw();
+  if (store.settings.snapAuto !== false) store.snaps.daily().then(() => { store.snaps.lastError = null; }, (e) => { store.snaps.lastError = e.message; });   // the day's snapshot, in the background
   const after = () => { armSync(); tour.maybeWelcome(); if (note === 'recovery') toast('Unlocked with your recovery key — set a new master password in Settings.', 'ok', 7000); };
   if (L.animations && L.bootAnim && !reducedMotion()) showBoot(L, after); else after();
 }
@@ -323,7 +331,7 @@ function gateCreate({ first }) {
     try { await st.create(p1.input.value); st.data.settings.displayName = nm; st.data.settings.theme = themeChoice; { const { fx3d, fxTilt, fx3dThick, fx3dFloat } = bootLook; st.data.settings.look = normalizeLook({ fx3d, fxTilt, fx3dThick, fx3dFloat }); } ctx.S.pendingLook = null; await st.save(); } catch (x) { err.textContent = x.message; btn.disabled = false; btn.classList.remove('busy'); btn.textContent = first ? 'Create my vault' : 'Create profile'; return; }
     env.profiles.add({ id, name: nm, avatar: picker.get() }); env.profiles.setLast(id);
     if (notifyOn) admin.notifyNewProfile(nm, { contact: contact.value.trim().slice(0, 120) });
-    store = st; ctx.S.profileId = id; ctx.S.gate = null;
+    store = wireStore(st); ctx.S.profileId = id; ctx.S.gate = null;
     p1.input.value = p2.input.value = ''; ctx.S.since = Date.now();
     ctx.S.view = curLook().startPage === 'home' ? 'home' : 'all';
     applyTheme(); armAutolock(); draw();

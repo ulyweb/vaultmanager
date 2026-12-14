@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VaultManager v0.51.0 — single-file offline build. Verify with the .sha256 file next to it. -->
+<!-- VaultManager v0.52.0 — single-file offline build. Verify with the .sha256 file next to it. -->
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
@@ -11,7 +11,7 @@
 <meta name="application-name" content="VaultManager">
 <meta name="format-detection" content="telephone=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tauzjAWYvkq2EEey6/r1GOXzEWNzSydbYj43JCIjd2U=' 'sha256-mK8cr8wiEo+bU/8rKpAFr+1pu9/+vJ8zu+ScUWZmh+A=' blob:; style-src 'sha256-KFGUsZKqQ8MJE6UmEUhCGyvohDWBKFngRcA11CL/e88='; img-src data: blob: https:; connect-src https://api.github.com; media-src blob:; font-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tauzjAWYvkq2EEey6/r1GOXzEWNzSydbYj43JCIjd2U=' 'sha256-/AK8/8SuJrWYptHr1RC/QwTSyCinj973WtTSqNSk9nc=' blob:; style-src 'sha256-2MEoaeDj2GILf0fvMI6BgeJntq176qtAicxHvZJHbnA='; img-src data: blob: https:; connect-src https://api.github.com; media-src blob:; font-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'">
 <title>VaultManager | Zero-Knowledge Password Manager</title>
 <meta name="description" content="VaultManager: an offline-first, zero-knowledge, end-to-end encrypted password manager with a strong password generator, TOTP codes and QR-sealed sharing and backup. Runs entirely in your browser.">
 <meta name="theme-color" content="#05080d">
@@ -720,6 +720,15 @@ html[data-icons=vivid][data-fxanim=on] .ico[data-n=star] svg, html[data-icons=vi
 .bcard { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--raise, transparent); }
 .bcard p { margin: 4px 0; font-size: 12.5px; } .bcard .hint { font-size: 11px; }
 .bhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .bhead code { color: var(--muted); font-size: 11px; } .bhead .chip { margin-left: auto; }
+/* Snapshots (Settings → General): one row per restore point */
+.snaplist { display: grid; gap: 8px; margin-top: 10px; }
+.snap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--raise, transparent); }
+.snap-main { flex: 1 1 240px; min-width: 0; }
+.snap-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.snap-name { overflow-wrap: anywhere; }
+.snap-meta { margin: 3px 0 0; }
+.snap[data-kind=manual] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.snap-acts { gap: 6px; margin: 0; }
 .bico { display: inline-grid; place-items: center; width: 1.4em; }
 .sublbl { display: block; margin: 8px 0 2px; font-size: 12px; color: var(--muted); }
 
@@ -1925,6 +1934,15 @@ html[data-fxanim=on] .cw:not(.still) .cw-tile.on .cw-obj { animation: cw-bob 3.4
     async openBlob(attId, rec) {
       return gcmOpen(this.dataKey, rec.iv, rec.ct, te.encode("VaultManager-att-v1:" + this.id + ":" + attId));
     }
+    /* Snapshots (restore points kept on this device): the same AES-GCM under the data key, in their own domain and bound to
+       this vault and the snapshot id, so a snapshot cannot be passed off as an attachment, the vault, or another snapshot. */
+    async sealSnap(snapId, bytes2) {
+      const { iv, ct } = await gcmSeal(this.dataKey, bytes2, te.encode("VaultManager-snap-v1:" + this.id + ":" + snapId));
+      return { iv, ct };
+    }
+    async openSnap(snapId, rec) {
+      return gcmOpen(this.dataKey, rec.iv, rec.ct, te.encode("VaultManager-snap-v1:" + this.id + ":" + snapId));
+    }
     async verifyPassword(password) {
       const w = this.wraps.find((x) => x.type === "password");
       try {
@@ -2382,7 +2400,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
   }
 
   // js/version.js
-  var APP_VERSION = "0.51.0";
+  var APP_VERSION = "0.52.0";
   var APP_NAME = "VaultManager";
   var REPO_URL = "https://github.com/ulyweb/vaultmanager";
   var FORMATS = [
@@ -2394,9 +2412,17 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     ["Beam pairing code", "BEAM1 \u2014 compressed WebRTC offer / answer, DTLS peer to peer"],
     ["Passkey wrap", "WebAuthn PRF \u2192 HKDF-SHA256 \u2192 AES-256-GCM, bound to credential id"],
     ["Encrypted photo / file", "VMF1 (.vmenc) \u2014 PBKDF2-SHA256 \u2192 AES-256-GCM, name and type inside"],
-    ["Attachments at rest", "AES-256-GCM per file, bound to vault + file id"]
+    ["Attachments at rest", "AES-256-GCM per file, bound to vault + file id"],
+    ["Snapshot (on this device)", "AES-256-GCM under the vault data key, bound to vault + snapshot id; files shared by exact version"]
   ];
   var CHANGELOG = [
+    { v: "0.52.0", date: "2026-12-14", notes: [
+      "Snapshots: restore points of the whole vault kept on this device \u2014 every item (with the trash and each item\u2019s history), attached files, settings and look, the audit trail, and the profile name and picture. Settings \u2192 General \u2192 Snapshots",
+      "Roll back in one step: same profile, same master password, nothing to import. What you had is saved first as \u201CBefore a roll back\u201D, so a roll back can be undone",
+      "Taken automatically once a day and right before an import, a sync, emptying the trash or deleting something forever; or press \u201CTake a snapshot now\u201D and give it a name. Kept: 7 days, then 4 weekly, the last 5 safety ones, and up to 20 of your own",
+      "Encrypted with the vault\u2019s own key, so they keep working after a password change. Unchanged attached files are shared between snapshots instead of copied",
+      "\u201CSave as file\u201D turns any snapshot into a normal .vmprofile backup. A reminder shows when the last backup file was made, because a snapshot is lost with the device"
+    ] },
     { v: "0.51.0", date: "2026-12-06", notes: [
       "\uFF0B New now opens the \u201CChoose a category\u201D wall: all 29 categories at once as 3D tiles on a gently curved wall, grouped by section. It replaces the 3D carousel, which showed one card at a time",
       "Type to find: \u201Ccard\u201D leaves Payment, Voter, Library and Picture ID card; Enter creates the first match. When no name matches it looks at the fields (\u201Ccvv\u201D finds Payment card)",
@@ -2707,6 +2733,247 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       "First release: encrypted vault, generator, TOTP, vault health, QR sealing and paper backup, import / export, recovery key, offline PWA."
     ] }
   ];
+
+  // js/snapshots.js
+  var SNAP_FORMAT = "VaultManager-snapshot";
+  var SNAP_KEEP = { daily: 7, weekly: 4, safety: 5, manual: 20 };
+  var SNAP_REASONS = {
+    import: "Before an import",
+    sync: "Before a sync",
+    trash: "Before emptying the trash",
+    delete: "Before deleting forever",
+    rollback: "Before a roll back"
+  };
+  var te2 = new TextEncoder();
+  var td2 = new TextDecoder();
+  var SNAP_ID = /^[0-9a-f]{24}$/;
+  var ATT_ID = /^[0-9a-f]{24}$/;
+  var IV_TAG = /^[0-9a-f]{24}$/;
+  var hex = (u8) => Array.from(u8, (x) => x.toString(16).padStart(2, "0")).join("");
+  var dayKey = (t) => {
+    const d = new Date(t);
+    return d.getFullYear() * 1e4 + (d.getMonth() + 1) * 100 + d.getDate();
+  };
+  var weekKey = (t) => {
+    const d = new Date(t);
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - (d.getDay() + 6) % 7);
+    return d.getTime();
+  };
+  var isSnapKey = (vaultId, key) => typeof key === "string" && key.startsWith(vaultId + ":snap");
+  function capture(d) {
+    const { sync: sync2, ...settings } = d.settings || {};
+    return JSON.stringify({ v: d.v, created: d.created, items: d.items, settings, audit: d.audit, tombstones: d.tombstones });
+  }
+  async function fingerprint(d) {
+    const { sync: sync2, ...settings } = d.settings || {};
+    const bytes2 = te2.encode(JSON.stringify([d.items, d.tombstones, settings]));
+    return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes2)));
+  }
+  function pruneList(list) {
+    const keep = /* @__PURE__ */ new Set();
+    const by = (k) => list.filter((e) => e.kind === k).sort((a, b) => b.at - a.at);
+    for (const e of by("manual")) keep.add(e.id);
+    for (const e of by("safety").slice(0, SNAP_KEEP.safety)) keep.add(e.id);
+    const daily = by("daily"), weeks = /* @__PURE__ */ new Set();
+    daily.slice(0, SNAP_KEEP.daily).forEach((e) => {
+      keep.add(e.id);
+      weeks.add(weekKey(e.at));
+    });
+    let extra = 0;
+    for (const e of daily.slice(SNAP_KEEP.daily)) {
+      if (extra >= SNAP_KEEP.weekly) break;
+      const w = weekKey(e.at);
+      if (weeks.has(w)) continue;
+      weeks.add(w);
+      keep.add(e.id);
+      extra++;
+    }
+    return list.filter((e) => keep.has(e.id)).sort((a, b) => b.at - a.at);
+  }
+  var Snapshots = class {
+    constructor(store2) {
+      this.store = store2;
+      this.chain = Promise.resolve();
+      this.lastError = null;
+      this.profileInfo = null;
+    }
+    get _s() {
+      const s = this.store.session;
+      if (!s) throw new Error("The vault is locked.");
+      return s;
+    }
+    get kept() {
+      return this.store.blobs.kind !== "memory";
+    }
+    // false: this browser keeps nothing between visits (private window)
+    _k(s, name) {
+      return s.id + ":snap:" + name;
+    }
+    _fk(s, ref) {
+      return s.id + ":snapf:" + ref;
+    }
+    /* one snapshot operation at a time (they all read and rewrite the index) */
+    _run(fn) {
+      const p = this.chain.then(fn);
+      this.chain = p.catch(() => {
+      });
+      return p;
+    }
+    async _readIndex(s, { tolerant = false } = {}) {
+      const rec = await this.store.blobs.get(this._k(s, "index"));
+      if (!rec) return [];
+      try {
+        const j = JSON.parse(td2.decode(await s.openSnap("index", rec)));
+        return (Array.isArray(j.list) ? j.list : []).filter((e) => e && SNAP_ID.test(e.id) && Number.isFinite(e.at));
+      } catch {
+        if (tolerant) return [];
+        throw new Error("The list of snapshots on this device is damaged or was changed.");
+      }
+    }
+    async _writeIndex(s, list) {
+      await this.store.blobs.put(this._k(s, "index"), await s.sealSnap("index", te2.encode(JSON.stringify({ v: 1, list }))));
+    }
+    /* drop snapshot records and files that no snapshot in `list` uses (left over from pruning or an interrupted write) */
+    async _gc(s, list) {
+      const ids = new Set(list.map((e) => e.id)), refs = new Set(list.flatMap((e) => e.refs || []));
+      const rp = s.id + ":snap:", fp = s.id + ":snapf:";
+      for (const k of await this.store.blobs.keys()) {
+        if (k.startsWith(rp)) {
+          const n = k.slice(rp.length);
+          if (n !== "index" && !ids.has(n)) await this.store.blobs.del(k);
+        } else if (k.startsWith(fp) && !refs.has(k.slice(fp.length))) await this.store.blobs.del(k);
+      }
+    }
+    async list() {
+      return this._run(async () => (await this._readIndex(this._s)).map(({ refs, fp, ...e }) => ({ ...e })));
+    }
+    // eslint-disable-line no-unused-vars
+    /* Take a snapshot. kind: 'manual' | 'daily' | 'safety'. The vault is copied right now, before this returns its promise,
+       so a safety snapshot taken just before a change holds the state before it. Returns the new entry — or, for the automatic
+       kinds when nothing changed since the newest snapshot, that snapshot marked { reused: true } instead of a duplicate. */
+    take(kind, { reason = "", label = "" } = {}) {
+      let s, json, fpP, profile = null;
+      try {
+        s = this._s;
+        json = capture(this.store.data);
+        fpP = fingerprint(this.store.data);
+      } catch (e) {
+        return Promise.reject(e);
+      }
+      try {
+        profile = this.profileInfo ? this.profileInfo() : null;
+      } catch {
+        profile = null;
+      }
+      const why = String(reason).slice(0, 20), name = String(label).replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60);
+      const items = this.store.data.items.filter((i) => !i.deleted).length, trash = this.store.data.items.length - items;
+      const atts = this.store.data.items.flatMap((i) => (i.attachments || []).map((a) => a.id)).filter((id) => ATT_ID.test(id));
+      return this._run(async () => {
+        const fp = await fpP;
+        let list = await this._readIndex(s, { tolerant: true });
+        if (kind !== "manual" && list.length && list[0].fp === fp && list[0].at > Date.now() - 864e5 * 7) {
+          const { refs: refs2, fp: _f2, ...same2 } = list[0];
+          return { ...same2, reused: true };
+        }
+        if (kind === "manual" && list.filter((e) => e.kind === "manual").length >= SNAP_KEEP.manual) throw new Error(`You already keep ${SNAP_KEEP.manual} snapshots you took yourself. Delete one first.`);
+        const id = uid(), at = Date.now(), files = {}, have = new Set(await this.store.blobs.keys());
+        let missing = 0;
+        for (const a of atts) {
+          const rec2 = await this.store.blobs.get(this.store._bk(a));
+          if (!rec2 || !rec2.iv || rec2.iv.length !== 12) {
+            missing++;
+            continue;
+          }
+          const ref = a + ":" + hex(rec2.iv), key = this._fk(s, ref);
+          if (!have.has(key)) {
+            await this.store.blobs.put(key, rec2);
+            have.add(key);
+          }
+          files[a] = hex(rec2.iv);
+        }
+        const head = JSON.stringify({ format: SNAP_FORMAT, v: 1, app: APP_VERSION, at, kind, reason: why, label: name, profile, files });
+        const rec = await s.sealSnap(id, te2.encode(head.slice(0, -1) + ',"data":' + json + "}"));
+        await this.store.blobs.put(this._k(s, id), rec);
+        const entry = { id, at, kind, reason: why, label: name, items, trash, files: Object.keys(files).length, missing, bytes: rec.ct.length, app: APP_VERSION, fp, refs: Object.entries(files).map(([a, iv]) => a + ":" + iv) };
+        list = pruneList([entry, ...list]);
+        await this._writeIndex(s, list);
+        await this._gc(s, list);
+        const { refs, fp: _f, ...shown } = entry;
+        return shown;
+      });
+    }
+    /* The automatic snapshots: once a day (called after every unlock) — skipped when switched off in Settings. */
+    async daily() {
+      if (this.store.settings.snapAuto === false) return null;
+      const s = this._s, today = dayKey(Date.now());
+      const list = await this._run(() => this._readIndex(s, { tolerant: true }));
+      if (list.some((e) => e.kind === "daily" && dayKey(e.at) === today)) return null;
+      return this.take("daily");
+    }
+    /* Decrypt one snapshot and fetch its files. Throws, changing nothing, if anything is missing, damaged or swapped. */
+    async _open(s, id) {
+      if (!SNAP_ID.test(String(id))) throw new Error("Unknown snapshot.");
+      const rec = await this.store.blobs.get(this._k(s, id));
+      if (!rec) throw new Error("This snapshot is no longer on this device.");
+      let snap;
+      try {
+        snap = JSON.parse(td2.decode(await s.openSnap(id, rec)));
+      } catch {
+        throw new Error("This snapshot is damaged or was changed, so it cannot be used. Nothing was changed.");
+      }
+      if (!snap || snap.format !== SNAP_FORMAT || !snap.data || !Array.isArray(snap.data.items)) throw new Error("This snapshot is not in a format this version understands. Nothing was changed.");
+      const files = /* @__PURE__ */ new Map();
+      for (const [a, iv] of Object.entries(snap.files || {})) {
+        if (!ATT_ID.test(a) || !IV_TAG.test(String(iv))) continue;
+        const f = await this.store.blobs.get(this._fk(s, a + ":" + iv));
+        if (f) files.set(a, f);
+      }
+      return { snap, files };
+    }
+    /* read-only: the snapshot's database copy and its files ({attId: {iv, ct}}, still encrypted) — used by "Save as backup file" */
+    open(id) {
+      const s = this._s;
+      return this._run(() => this._open(s, id));
+    }
+    /* Roll the vault back to snapshot `id`, in place: same profile, same master password. The current state is saved as a
+       safety snapshot first, so the roll back can itself be undone. Returns { at, items, files, missing, profile, undo }. */
+    async restore(id) {
+      const s = this._s;
+      const { snap, files } = await this.open(id);
+      let before;
+      try {
+        before = await this.take("safety", { reason: "rollback" });
+      } catch (e) {
+        throw new Error("Could not save the current state first, so nothing was rolled back. " + e.message);
+      }
+      return this._run(async () => {
+        if (this.store.session !== s) throw new Error("The vault was locked. Nothing was rolled back.");
+        let missing = 0;
+        for (const it of snap.data.items) for (const a of it.attachments || []) if (!files.has(a.id)) missing++;
+        for (const [a, rec] of files) await this.store.blobs.put(this.store._bk(a), rec);
+        this.store._replaceData(snap.data);
+        this.store.log("data", `Rolled back to the snapshot from ${new Date(snap.at).toISOString().replace("T", " ").slice(0, 16)} UTC (${this.store.active().length} items)`, "warn");
+        await this.store.save();
+        await this.store._gcBlobs();
+        const prof = snap.profile && typeof snap.profile === "object" ? { name: snap.profile.name, avatar: snap.profile.avatar } : null;
+        return { at: snap.at, items: this.store.active().length, files: files.size, missing, profile: prof, undo: before ? before.id : null };
+      });
+    }
+    remove(id) {
+      let s;
+      try {
+        s = this._s;
+      } catch (e) {
+        return Promise.reject(e);
+      }
+      return this._run(async () => {
+        const list = (await this._readIndex(s, { tolerant: true })).filter((e) => e.id !== id);
+        await this._writeIndex(s, list);
+        await this._gc(s, list);
+      });
+    }
+  };
 
   // js/cursor.js
   var CURSOR_STYLES = [["classic", "Classic arrow"], ["dot", "Dot"], ["cross", "Crosshair"], ["neon", "Neon arrow"], ["ring", "Ring"], ["solid", "Solid arrow"], ["target", "Target"], ["system", "System default"]];
@@ -3649,16 +3916,16 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     const x = hexToRgb(a), y = hexToRgb(b);
     return toHex(x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t);
   };
-  var luminance = (hex3) => {
-    const [r, g, b] = hexToRgb(hex3).map((v) => {
+  var luminance = (hex4) => {
+    const [r, g, b] = hexToRgb(hex4).map((v) => {
       v /= 255;
       return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  function accentTokens(hex3, theme) {
-    const base = theme === "light" ? mix(hex3, "#000000", 0.32) : hex3;
-    const two = theme === "light" ? mix(base, "#000000", 0.12) : mix(hex3, "#ffffff", 0.4);
+  function accentTokens(hex4, theme) {
+    const base = theme === "light" ? mix(hex4, "#000000", 0.32) : hex4;
+    const two = theme === "light" ? mix(base, "#000000", 0.12) : mix(hex4, "#ffffff", 0.4);
     const [r, g, b] = hexToRgb(base);
     return { accent: base, accent2: two, ink: luminance(base) > 0.4 ? "#06201d" : "#ffffff", rgb: r + "," + g + "," + b };
   }
@@ -3788,6 +4055,9 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     displayName: "",
     tourSeen: false,
     welcomeAlways: false,
+    snapAuto: true,
+    lastBackup: 0,
+    // automatic snapshots (daily + before big changes); when the last whole-profile / database backup file was made
     family: { contact: "", usb: "", paper: "", holders: "", notes: "" },
     drillAt: 0,
     drillDays: 90,
@@ -3938,6 +4208,8 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       this.repromptFail = { n: 0, until: 0 };
       this.onSaved = null;
       this._auditDirty = false;
+      this.snaps = new Snapshots(this);
+      this.autoSnap = false;
       this._auditSave = debounce(() => {
         if (this._auditDirty && this.session) {
           this._auditDirty = false;
@@ -4359,6 +4631,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     async purge(id) {
       const it = this.get(id);
       if (it) {
+        await this._safety("delete");
         this.log("item", "Permanently deleted \u201C" + it.name + "\u201D", "warn");
         await this._drop([it]);
       }
@@ -4366,6 +4639,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     }
     async emptyTrash() {
       const t = this.trashed();
+      if (t.length) await this._safety("trash");
       if (t.length) this.log("item", "Emptied trash (" + t.length + " item" + (t.length > 1 ? "s" : "") + ")", "warn");
       await this._drop(t);
       return this.save();
@@ -4550,7 +4824,32 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       const live = /* @__PURE__ */ new Set();
       for (const i of this.data.items) for (const a of i.attachments) live.add(this._bk(a.id));
       const prefix = this.session.id + ":";
-      for (const k of await this.blobs.keys()) if (k.startsWith(prefix) && !live.has(k)) await this.blobs.del(k);
+      for (const k of await this.blobs.keys()) if (k.startsWith(prefix) && !live.has(k) && !isSnapKey(this.session.id, k)) await this.blobs.del(k);
+    }
+    /* ----- snapshots (restore points on this device; see snapshots.js) ----- */
+    /* A safety snapshot right before a big change (import, sync, emptying the trash, deleting forever). Only when the app
+       switched it on and automatic snapshots are on. It never blocks the change: a failure is remembered for Settings. */
+    _safety(reason) {
+      if (!this.autoSnap || !this.session || this.settings.snapAuto === false) return Promise.resolve(null);
+      return this.snaps.take("safety", { reason }).then((e) => {
+        this.snaps.lastError = null;
+        return e;
+      }, (e) => {
+        this.snaps.lastError = e.message;
+        return null;
+      });
+    }
+    /* Roll back: the vault database becomes `d` (a decrypted snapshot). What describes this device rather than the vault stays
+       as it is now: the sync settings (token, passphrase), when the last backup file was made and whether automatic snapshots
+       are on. Everything only held in memory (opened locked items, answered re-prompts, revealed fields) is forgotten. */
+    _replaceData(d) {
+      if (!this.session) throw new Error("The vault was locked. Nothing was rolled back.");
+      const cur = this.data.settings;
+      const next = { ...d, settings: { ...d.settings || {}, sync: cur.sync, lastBackup: cur.lastBackup, snapAuto: cur.snapAuto } };
+      this.itemKeys.clear();
+      this.reprompted.clear();
+      clearOpenFields();
+      this.data = this._prepare(next);
     }
     /* ----- backups ----- */
     async _attachmentMap(items, maxBytes = Infinity) {
@@ -4582,9 +4881,11 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
         items: opt.attachments ? items : items.map((i) => ({ ...i, attachments: [] })),
         attachments: att.map
       });
+      const text2 = "VMX1:" + await sealText(body, password, opt);
+      this.data.settings.lastBackup = Date.now();
       this.log("data", "Exported an encrypted backup (" + items.length + " items" + (opt.attachments ? ", with attachments" : "") + ")");
       this._auditSave();
-      return "VMX1:" + await sealText(body, password, opt);
+      return text2;
     }
     /* ----- whole-profile backup: the entire database, not just the items ----- */
     /* One item plus its attached files, as a normal VMX1 (.vmvault) file — opens with "Restore from backup" on any device. */
@@ -4601,22 +4902,23 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     async exportProfile(password, { profile = {}, attachments = true, ...opt } = {}) {
       const all = this.data.items;
       const att = attachments ? await this._attachmentMap(all) : { map: {} };
-      const body = JSON.stringify({
-        format: "VaultManager-profile",
-        v: 1,
-        app: APP_VERSION,
-        exported: Date.now(),
-        profile: { name: String(profile.name || "").slice(0, 60), avatar: profile.avatar || null },
-        items: attachments ? all : all.map((i) => ({ ...i, attachments: [] })),
-        attachments: att.map,
-        settings: portableSettings(this.data.settings),
-        audit: this.data.audit,
-        tombstones: this.data.tombstones,
-        created: this.data.created
-      });
+      const text2 = "VMP1:" + await sealText(profileBody(this.data, att.map, profile, attachments), password, opt);
+      this.data.settings.lastBackup = Date.now();
       this.log("data", `Exported the whole profile (${all.length} items${attachments ? ", with attachments" : ""})`);
       this._auditSave();
-      return "VMP1:" + await sealText(body, password, opt);
+      return text2;
+    }
+    /* A snapshot saved as a normal whole-profile backup file (.vmprofile): the vault as it was then, to keep off this device. */
+    async exportSnapshotProfile(id, password, { profile = {}, attachments = true, ...opt } = {}) {
+      const { snap, files } = await this.snaps.open(id);
+      const map = {};
+      if (attachments) for (const [a, rec] of files) map[a] = b64.enc(await this.session.openBlob(a, rec));
+      const body = profileBody(snap.data, map, snap.profile && typeof snap.profile === "object" ? snap.profile : profile, attachments);
+      const text2 = "VMP1:" + await sealText(body, password, opt);
+      this.data.settings.lastBackup = Date.now();
+      this.log("data", `Saved the snapshot from ${new Date(snap.at).toISOString().replace("T", " ").slice(0, 16)} UTC as a whole-profile backup file (${snap.data.items.length} items${attachments ? ", with attachments" : ""})`);
+      this._auditSave();
+      return text2;
     }
     /* Fill a freshly created (empty) vault from a decrypted profile export. */
     async restoreProfileData(d) {
@@ -4640,6 +4942,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
        Returns { added, skipped, save } — `save` resolves when everything is persisted. */
     mergeItems(items, atts = {}) {
       const sig = (i) => [i.type, i.name, i.description, i.username, i.url, i.password, i.notes, JSON.stringify(i.fields), JSON.stringify(i.custom)].join("");
+      const before = items.length ? this._safety("import") : null;
       const have = new Set(this.active().map(sig));
       let added = 0, skipped = 0;
       const writes = [];
@@ -4663,6 +4966,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       }
       this.log("data", `Imported ${added} item${added === 1 ? "" : "s"} (${skipped} duplicate${skipped === 1 ? "" : "s"} skipped)`);
       return { added, skipped, save: (async () => {
+        await before;
         for (const w of writes) await w();
         await this.save();
       })() };
@@ -4680,6 +4984,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     /* Merge a remote bundle into this vault: per item the newest `updated` wins, deletions propagate. */
     async applyRemote(bundle) {
       if (!bundle || bundle.format !== "VaultManager-sync" || !Array.isArray(bundle.items)) throw new Error("This is not a VaultManager sync bundle.");
+      await this._safety("sync");
       const res = { added: 0, updated: 0, removed: 0, attachments: 0, conflicts: 0 };
       const tomb = this.data.tombstones;
       for (const [id, t] of Object.entries(bundle.tombstones || {})) if (/^[0-9a-f]{24}$/.test(id) && Number.isFinite(t) && (!tomb[id] || tomb[id] < t)) tomb[id] = t;
@@ -4730,6 +5035,21 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       return res;
     }
   };
+  function profileBody(d, attMap, profile = {}, attachments = true) {
+    return JSON.stringify({
+      format: "VaultManager-profile",
+      v: 1,
+      app: APP_VERSION,
+      exported: Date.now(),
+      profile: { name: String(profile.name || "").slice(0, 60), avatar: profile.avatar || null },
+      items: attachments ? d.items : d.items.map((i) => ({ ...i, attachments: [] })),
+      attachments: attMap,
+      settings: portableSettings(d.settings || {}),
+      audit: d.audit,
+      tombstones: d.tombstones,
+      created: d.created
+    });
+  }
   var clampInt = (v, lo, hi, d) => Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : d;
   var flag = (v, d) => typeof v === "boolean" ? v : d;
   function sanitizeGen(g = {}) {
@@ -4748,7 +5068,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     if (st.clipboard !== void 0) out.clipboard = clampInt(st.clipboard, 0, 300, D2.clipboard);
     if (st.theme !== void 0) out.theme = ["auto", "dark", "light"].includes(st.theme) ? st.theme : DEFAULT_SETTINGS.theme;
     if (st.trashDays !== void 0) out.trashDays = [0, 7, 30, 90].includes(+st.trashDays) ? +st.trashDays : D2.trashDays;
-    for (const k of ["lockOnHide", "logReveal", "tourSeen", "welcomeAlways"]) if (st[k] !== void 0) out[k] = flag(st[k], D2[k]);
+    for (const k of ["lockOnHide", "logReveal", "tourSeen", "welcomeAlways", "snapAuto"]) if (st[k] !== void 0) out[k] = flag(st[k], D2[k]);
     if (typeof st.displayName === "string") out.displayName = st.displayName.replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 40);
     if (st.gen && typeof st.gen === "object") out.gen = sanitizeGen(st.gen);
     if (st.family && typeof st.family === "object") {
@@ -4761,7 +5081,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     if (st.sync && typeof st.sync === "object") out.sync = { auto: !!st.sync.auto, attachments: st.sync.attachments !== false };
     return out;
   }
-  var DEFAULT_SETTINGS_FOR_IMPORT = { autolock: 5, clipboard: 30, lockOnHide: false, trashDays: 30, logReveal: true, tourSeen: false, welcomeAlways: false };
+  var DEFAULT_SETTINGS_FOR_IMPORT = { autolock: 5, clipboard: 30, lockOnHide: false, trashDays: 30, logReveal: true, tourSeen: false, welcomeAlways: false, snapAuto: true };
   async function decryptProfile(text2, password) {
     const t = String(text2).trim();
     if (t.startsWith("VMP1:")) {
@@ -6947,7 +7267,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
         h("span", { text: S2.view.startsWith("tag:") ? "#" + S2.view.slice(4) : TITLES[S2.view] || "Items" }),
         h("span", { text: String(items.length), style: null }),
         S2.view === "trash" && items.length ? h("button", { class: "btn sm danger", style: null, on: { click: async () => {
-          if (await confirmDialog({ title: "Empty trash?", text: "These items will be permanently deleted.", okLabel: "Delete forever", danger: true })) {
+          if (await confirmDialog({ title: "Empty trash?", text: "These items will be permanently deleted." + (store2.settings.snapAuto !== false ? " A snapshot is saved first, so you can still undo this in Settings \u2192 General \u2192 Snapshots." : ""), okLabel: "Delete forever", danger: true })) {
             await store2.emptyTrash();
             ctx2.refresh();
           }
@@ -7200,7 +7520,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
           ctx2.refresh();
         } } }, "{{undo}} Restore"),
         h("button", { class: "btn danger sm", on: { click: async () => {
-          if (await confirmDialog({ title: "Delete forever?", text: `\u201C${it.name}\u201D will be permanently deleted.`, okLabel: "Delete forever", danger: true })) {
+          if (await confirmDialog({ title: "Delete forever?", text: `\u201C${it.name}\u201D will be permanently deleted.` + (store2.settings.snapAuto !== false ? " A snapshot is saved first, so you can still undo this in Settings \u2192 General \u2192 Snapshots." : ""), okLabel: "Delete forever", danger: true })) {
             await store2.purge(it.id);
             ctx2.S.sel = null;
             ctx2.refresh();
@@ -7450,7 +7770,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       });
       list.append(row2);
     }
-    const quick = (capture) => h("input", { type: "file", class: "offscreen", multiple: !capture, accept: capture ? "image/*" : null, capture: capture ? "environment" : null, "aria-label": capture ? "Take a photo for this item" : "Attach files to this item", on: { change: async (e) => {
+    const quick = (capture2) => h("input", { type: "file", class: "offscreen", multiple: !capture2, accept: capture2 ? "image/*" : null, capture: capture2 ? "environment" : null, "aria-label": capture2 ? "Take a photo for this item" : "Attach files to this item", on: { change: async (e) => {
       const files = Array.from(e.target.files || []);
       e.target.value = "";
       let n = 0;
@@ -7753,7 +8073,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
         drawAtt();
       } } }, "{{close}}")));
     };
-    const pick = (capture) => h("input", { type: "file", class: "offscreen", multiple: !capture, accept: capture ? "image/*" : null, capture: capture ? "environment" : null, "aria-label": capture ? "Take a photo" : "Choose files", on: { change: async (e) => {
+    const pick = (capture2) => h("input", { type: "file", class: "offscreen", multiple: !capture2, accept: capture2 ? "image/*" : null, capture: capture2 ? "environment" : null, "aria-label": capture2 ? "Take a photo" : "Choose files", on: { change: async (e) => {
       attErr.textContent = "";
       for (const f of Array.from(e.target.files || [])) {
         if (f.size > MAX_ATTACHMENT) {
@@ -8317,14 +8637,14 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
   }
 
   // js/selftest.js
-  var hex = (u8) => Array.from(u8, (x) => x.toString(16).padStart(2, "0")).join("");
+  var hex2 = (u8) => Array.from(u8, (x) => x.toString(16).padStart(2, "0")).join("");
   var ascii = (s) => te.encode(s);
   async function runSelfTest(onProgress = () => {
   }) {
     const T2 = [];
     const t = (name, fn) => T2.push([name, fn]);
-    t("PBKDF2-HMAC-SHA256 known answer (RFC 7914 \xA711, 1 round)", async () => hex(await pbkdf2Bits("password", ascii("salt"), 1)) === "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
-    t("PBKDF2-HMAC-SHA256 known answer (2 rounds)", async () => hex(await pbkdf2Bits("password", ascii("salt"), 2)) === "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
+    t("PBKDF2-HMAC-SHA256 known answer (RFC 7914 \xA711, 1 round)", async () => hex2(await pbkdf2Bits("password", ascii("salt"), 1)) === "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
+    t("PBKDF2-HMAC-SHA256 known answer (2 rounds)", async () => hex2(await pbkdf2Bits("password", ascii("salt"), 2)) === "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
     t("HOTP known answers (RFC 4226 Appendix D)", async () => {
       const k = ascii("12345678901234567890");
       const exp = ["755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583", "399871", "520489"];
@@ -8340,7 +8660,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       }
       return true;
     });
-    t("Base32 decoding", async () => hex(base32Decode("MZXW6YTBOI======")) === "666f6f626172");
+    t("Base32 decoding", async () => hex2(base32Decode("MZXW6YTBOI======")) === "666f6f626172");
     t("QR payload: seal \u2192 open round trip, wrong password rejected", async () => {
       const p = await sealText("h\xE9llo \u2713 w\xF6rld", "correct horse", { iterations: 1e5 });
       if (await openText(p, "correct horse") !== "h\xE9llo \u2713 w\xF6rld") return false;
@@ -8400,7 +8720,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     t("Recovery key encoding round trip", async () => {
       const b = crypto.getRandomValues(new Uint8Array(32));
       const s = recoveryEncode(b);
-      return s.length === 52 + 12 && hex(recoveryDecode(s)) === hex(b) && hex(recoveryDecode(s.toLowerCase().replace(/-/g, " "))) === hex(b);
+      return s.length === 52 + 12 && hex2(recoveryDecode(s)) === hex2(b) && hex2(recoveryDecode(s.toLowerCase().replace(/-/g, " "))) === hex2(b);
     });
     t("Random generator: unbiased range and requested composition", async () => {
       const counts2 = new Array(7).fill(0);
@@ -9037,6 +9357,17 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
   }
   var BACKUP_KINDS = [
     {
+      k: "snapshot",
+      icon: "{{history}}",
+      name: "Snapshot",
+      ext: "on this device",
+      tag: "Undo",
+      cls: "",
+      has: "The whole vault as it was at one moment: every item, the trash, attached files, settings & look, audit trail, profile name & picture. Taken daily and before big changes, or when you press the button.",
+      use: "Undoing a mistake \u2014 a bad import, a sync gone wrong, emptying the trash. Roll back in one step: same profile, same password, nothing to import. Not a backup: it is lost with this device or its browser data.",
+      where: "Settings \u2192 General \u2192 Snapshots"
+    },
+    {
       k: "profile",
       icon: "{{contact}}",
       name: "Whole profile",
@@ -9148,7 +9479,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
         "div",
         { class: "panel pad" },
         h("h3", { text: "Which one do I need?" }),
-        h("p", { class: "hint", text: "Settings \u2192 General and this page offer different things. In short: the WHOLE PROFILE is the complete copy (profile + passwords + settings); the DATABASE BACKUP is just the passwords." }),
+        h("p", { class: "hint", text: "Settings \u2192 General and this page offer different things. In short: a SNAPSHOT is an undo point kept on this device; the WHOLE PROFILE is the complete copy to keep somewhere else (profile + passwords + settings); the DATABASE BACKUP is just the passwords." }),
         backupGuide()
       ),
       h(
@@ -11050,7 +11381,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
   var OFFLINE_NAME = `VaultManager-offline_v${APP_VERSION}.html`;
   var isSingleFile = () => location.protocol === "file:";
   var canOfferCopy = () => !isSingleFile() && !window.__TAURI__;
-  var hex2 = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+  var hex3 = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
   var FILE = "offline/VaultManager-offline.html";
   async function fetchOfflineCopy() {
     let a, b;
@@ -11061,7 +11392,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     }
     if (!a.ok || !b.ok) throw new Error("The offline copy is not published at this address. Download offline/VaultManager-offline.html from the project page instead.");
     const bytes2 = new Uint8Array(await a.arrayBuffer());
-    const want = (await b.text()).trim().split(/\s+/)[0], got = hex2(await crypto.subtle.digest("SHA-256", bytes2));
+    const want = (await b.text()).trim().split(/\s+/)[0], got = hex3(await crypto.subtle.digest("SHA-256", bytes2));
     if (!/^[0-9a-f]{64}$/.test(want) || got !== want) throw new Error("The downloaded copy failed its checksum check, so it was NOT saved. Try again.");
     return { bytes: bytes2, digest: got };
   }
@@ -11384,18 +11715,21 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     } };
   }
   var slug = (s) => String(s || "profile").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "profile";
-  function exportProfileDialog(ctx2) {
+  function exportProfileDialog(ctx2, { snapshot = null } = {}) {
     const { store: store2 } = ctx2, prof = ctx2.profile();
     const pw = h("input", { class: "inp mono", type: "password", value: "", autocomplete: "new-password", spellcheck: "false", "aria-label": "Backup password" });
     const pwRow = passwordRow("Backup password", pw);
     const att = h("input", { type: "checkbox", checked: true }), err = h("p", { class: "err", role: "alert" });
-    (async () => {
-      const st = await store2.attachmentStats();
-      note.textContent = `${store2.items.length} item${store2.items.length === 1 ? "" : "s"} \xB7 ${st.count} attachment${st.count === 1 ? "" : "s"} (${(st.bytes / 1048576).toFixed(1)} MB)`;
-    })();
     const note = h("p", { class: "hint" });
+    const n = (k, w) => `${k} ${w}${k === 1 ? "" : "s"}`;
+    if (snapshot) note.textContent = `Snapshot from ${new Date(snapshot.at).toLocaleString()} \xB7 ${n(snapshot.items + snapshot.trash, "item")} \xB7 ${n(snapshot.files, "attachment")}`;
+    else (async () => {
+      const st = await store2.attachmentStats();
+      note.textContent = `${n(store2.items.length, "item")} \xB7 ${n(st.count, "attachment")} (${(st.bytes / 1048576).toFixed(1)} MB)`;
+    })();
+    const when = snapshot ? new Date(snapshot.at - new Date(snapshot.at).getTimezoneOffset() * 6e4).toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-") : "";
     const m = modal({
-      title: "Export this profile",
+      title: snapshot ? "Save this snapshot as a backup file" : "Export this profile",
       sub: prof ? prof.name : "",
       wide: false,
       body: h(
@@ -11421,9 +11755,10 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
         }
         e.target.disabled = true;
         try {
-          const text2 = await store2.exportProfile(pw.value, { profile: { name: prof && prof.name, avatar: prof && prof.avatar }, attachments: att.checked });
-          download(`vaultmanager-profile-${slug(prof && prof.name)}-${stamp()}.vmprofile`, text2, "text/plain");
-          toast("Profile backup saved \u2014 keep the password safe!", "ok", 6e3);
+          const opt = { profile: { name: prof && prof.name, avatar: prof && prof.avatar }, attachments: att.checked };
+          const text2 = snapshot ? await store2.exportSnapshotProfile(snapshot.id, pw.value, opt) : await store2.exportProfile(pw.value, opt);
+          download(`vaultmanager-profile-${slug(prof && prof.name)}-${snapshot ? "snapshot-" + when : stamp()}.vmprofile`, text2, "text/plain");
+          toast((snapshot ? "Snapshot saved as a backup file" : "Profile backup saved") + " \u2014 keep the password safe!", "ok", 6e3);
           m.close();
         } catch (x) {
           err.textContent = x.message;
@@ -11747,6 +12082,115 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       status
     );
   }
+  var SNAP_KIND = { daily: "Daily", manual: "Yours", safety: "Automatic" };
+  var snapTitle = (e) => e.kind === "manual" ? e.label || "Snapshot you took" : e.kind === "daily" ? "Daily snapshot" : SNAP_REASONS[e.reason] || "Automatic snapshot";
+  var plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  function snapshotsPanel(ctx2, set) {
+    const { store: store2 } = ctx2, s = store2.settings, month = 30 * 864e5;
+    const list = h("div", { class: "snaplist" }), err = h("p", { class: "err", role: "alert" });
+    const lb = s.lastBackup, stale = !lb || Date.now() - lb > month;
+    const reminder = h("p", { class: "note" + (stale ? " warn" : ""), "data-snap": "reminder", text: lb ? `Last backup file made here: ${fmtDateTime(lb)}.` + (stale ? " That was over a month ago \u2014 make a new one with \u201CExport whole profile\u201D below." : "") : "No backup file has been made from this device yet. Snapshots are lost if this device or its browser data is lost, so keep a backup file too (\u201CExport whole profile\u201D below)." });
+    const draw2 = async () => {
+      let rows;
+      try {
+        rows = await store2.snaps.list();
+      } catch (e) {
+        clear(list);
+        err.textContent = e.message;
+        return;
+      }
+      clear(list);
+      if (store2.snaps.lastError) err.textContent = "The last automatic snapshot could not be saved: " + store2.snaps.lastError;
+      if (!rows.length) {
+        list.append(h("p", { class: "hint", text: "No snapshots yet. One is taken automatically each day you unlock, or press \u201CTake a snapshot now\u201D." }));
+        return;
+      }
+      for (const e of rows) {
+        const when = fmtDateTime(e.at);
+        list.append(h(
+          "div",
+          { class: "snap", "data-kind": e.kind, "data-reason": e.reason || null },
+          h(
+            "div",
+            { class: "snap-main" },
+            h("div", { class: "snap-top" }, h("b", { class: "snap-name", text: snapTitle(e) }), h("span", { class: "chip", text: SNAP_KIND[e.kind] || e.kind })),
+            h("div", { class: "hint snap-meta", text: `${when} \xB7 ${plural(e.items, "item")}${e.trash ? ` + ${e.trash} in the trash` : ""} \xB7 ${plural(e.files, "attached file")}` })
+          ),
+          h(
+            "div",
+            { class: "row wrap snap-acts" },
+            h("button", { class: "btn sm", "aria-label": "Roll back to the snapshot from " + when, on: { click: () => rollback(e) } }, "{{undo}} Roll back\u2026"),
+            h("button", { class: "btn sm", "aria-label": "Save the snapshot from " + when + " as a backup file", on: { click: () => ctx2.exportProfile({ snapshot: e }) } }, "{{download}} Save as file\u2026"),
+            h("button", { class: "btn sm danger", "aria-label": "Delete the snapshot from " + when, on: { click: () => remove(e) } }, "{{trash}}")
+          )
+        ));
+      }
+    };
+    const rollback = async (e) => {
+      const syncing2 = s.sync && s.sync.method && s.sync.method !== "off";
+      if (!await confirmDialog({
+        title: "Roll back to this snapshot?",
+        okLabel: "Roll back",
+        danger: true,
+        text: `Your vault goes back to exactly how it was on ${fmtDateTime(e.at)}: ${plural(e.items, "item")}, the trash, attached files, settings and look. Changes made since then are undone. What you have now is saved as a snapshot first (\u201CBefore a roll back\u201D), so you can undo this. Your master password, recovery key and passkeys stay the same.` + (syncing2 ? " Sync is on: changes your other devices made since then can come back with the next sync." : "")
+      })) return;
+      err.textContent = "";
+      try {
+        const r = await store2.snaps.restore(e.id);
+        if (r.profile && r.profile.name) ctx2.updateProfile(r.profile.avatar ? { name: r.profile.name, avatar: r.profile.avatar } : { name: r.profile.name });
+        ctx2.applyTheme();
+        ctx2.refresh();
+        toast(`Rolled back to ${fmtDateTime(r.at)} \u2014 ${plural(r.items, "item")}.` + (r.missing ? ` ${plural(r.missing, "attached file")} could not be brought back.` : "") + " To undo it, roll back to \u201CBefore a roll back\u201D.", "ok", 8e3);
+      } catch (x) {
+        err.textContent = x.message;
+      }
+    };
+    const remove = async (e) => {
+      if (!await confirmDialog({ title: "Delete this snapshot?", text: `The snapshot from ${fmtDateTime(e.at)} is removed from this device. Your vault does not change.`, okLabel: "Delete", danger: true })) return;
+      try {
+        await store2.snaps.remove(e.id);
+        toast("Snapshot deleted");
+      } catch (x) {
+        err.textContent = x.message;
+      }
+      draw2();
+    };
+    const takeNow = () => {
+      const name = h("input", { class: "inp", maxlength: "60", autocomplete: "off", placeholder: "For example: before cleaning up", "aria-label": "Snapshot name" });
+      const merr = h("p", { class: "err", role: "alert" });
+      const m = modal({
+        title: "Take a snapshot now",
+        wide: false,
+        body: h("div", null, h("p", { class: "hint", text: "Saves the whole vault as it is right now, on this device. Snapshots you take yourself are kept until you delete them." }), field2("Name (optional)", name), merr),
+        actions: [{ label: "Cancel" }, { label: "Take snapshot", kind: "primary", close: false, onClick: async (ev) => {
+          ev.target.disabled = true;
+          merr.textContent = "";
+          try {
+            await store2.snaps.take("manual", { label: name.value });
+            m.close();
+            toast("Snapshot saved on this device");
+            draw2();
+          } catch (x) {
+            merr.textContent = x.message;
+            ev.target.disabled = false;
+          }
+          return false;
+        } }]
+      });
+    };
+    draw2();
+    return panel2(
+      "Snapshots",
+      h("p", { class: "hint", text: "Restore points of your whole vault, kept on this device: every item (including the trash and each item\u2019s history), attached files, settings and look, the audit trail, and the profile name and picture. Rolling back takes one step \u2014 same profile, same master password, nothing to import." }),
+      h("p", { class: "hint", text: `Kept: one a day for the last ${SNAP_KEEP.daily} days plus one a week for ${SNAP_KEEP.weekly} more weeks, the last ${SNAP_KEEP.safety} taken right before big changes, and up to ${SNAP_KEEP.manual} you take yourself. A snapshot is not a backup: it is lost with this device or its browser data. Something you delete forever stays in older snapshots until they are removed.` }),
+      store2.snaps.kept ? null : h("p", { class: "note warn", text: "This browser is not keeping data between visits (a private window?), so snapshots last only until this tab is closed." }),
+      reminder,
+      chk("Take snapshots automatically: once a day, and right before an import, a sync, emptying the trash or deleting something forever", s.snapAuto !== false, (v) => set("snapAuto", v, "Automatic snapshots")),
+      h("div", { class: "row wrap" }, h("button", { class: "btn primary", on: { click: takeNow } }, "{{camera}} Take a snapshot now"), h("button", { class: "btn", on: { click: () => ctx2.exportProfile() } }, "{{download}} Export whole profile\u2026")),
+      err,
+      list
+    );
+  }
   function general(ctx2) {
     const { store: store2 } = ctx2, s = store2.settings;
     const set = (k, v, label) => {
@@ -11775,6 +12219,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
         field2("Delete trashed items permanently after", sel(s.trashDays, [[7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "Never (I will empty it myself)"]], (v) => set("trashDays", +v, "Trash retention")), "Trashed items (and their attachments) are removed for good at your next unlock after this time.")
       ),
       installPanel(ctx2),
+      snapshotsPanel(ctx2, set),
       panel2(
         "Backup & profile",
         h("p", { class: "hint", text: "Two places offer exports. This one is for the WHOLE PROFILE; Tools \u2192 Import & export also has the passwords-only database backup, sync files and CSV." }),
@@ -13361,9 +13806,17 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
   var env = { storage: storage || memoryStorage(), blobs: createBlobStore(), profiles: null };
   env.profiles = new Profiles(env.storage);
   var store = null;
+  function wireStore(st) {
+    st.autoSnap = true;
+    st.snaps.profileInfo = () => {
+      const p = env.profiles.get(ctx.S.profileId);
+      return p ? { name: p.name, avatar: p.avatar } : null;
+    };
+    return st;
+  }
   function openProfile(id) {
     const k = id ? keysFor(id) : null;
-    store = new VaultStore(env.storage, k ? k.vault : "vaultmanager.vault.new", env.blobs, k ? k.fails : "vaultmanager.fails.new");
+    store = wireStore(new VaultStore(env.storage, k ? k.vault : "vaultmanager.vault.new", env.blobs, k ? k.fails : "vaultmanager.fails.new"));
     ctx.S.profileId = id || null;
     const cos = loadCosmetic(env.storage, keysFor(id || "main").look);
     bootLook = normalizeLook(cos && cos.look || {});
@@ -13440,7 +13893,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
       return n;
     },
     contactAdmin: () => contactAdminDialog(),
-    exportProfile: () => exportProfileDialog(ctx),
+    exportProfile: (opt) => exportProfileDialog(ctx, opt),
     importProfile: (onDone) => importProfileDialog(ctx, { onDone }),
     look: () => curLook(),
     setLook,
@@ -13610,6 +14063,11 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     applyTheme();
     armAutolock();
     draw();
+    if (store.settings.snapAuto !== false) store.snaps.daily().then(() => {
+      store.snaps.lastError = null;
+    }, (e) => {
+      store.snaps.lastError = e.message;
+    });
     const after = () => {
       armSync();
       tour.maybeWelcome();
@@ -13665,7 +14123,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
   var soonTimer = null;
   var lastFp = "";
   var warned = false;
-  var fingerprint = () => {
+  var fingerprint2 = () => {
     const items = store.data.items;
     return [items.length, items.reduce((m, i) => Math.max(m, i.updated || 0), 0), Object.keys(store.data.tombstones).length, items.reduce((n, i) => n + (i.attachments || []).length, 0)].join(":");
   };
@@ -13680,7 +14138,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
     const c = store.settings.sync;
     try {
       const r = await syncGist(store);
-      lastFp = fingerprint();
+      lastFp = fingerprint2();
       warned = false;
       if (r.pulled && (r.pulled.added || r.pulled.updated || r.pulled.removed)) draw();
       if (r.pulled && r.pulled.conflicts) toast("Synced \u2014 " + r.pulled.conflicts + " item value(s) were edited on two devices. See \u201CNeeds review\u201D.", "err", 8e3);
@@ -13707,11 +14165,11 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
   function armSync() {
     stopSync();
     if (!syncReady() || !store.settings.sync.auto) return;
-    lastFp = fingerprint();
+    lastFp = fingerprint2();
     syncNow(false);
     syncTimer = setInterval(() => syncNow(false), 10 * 6e4);
     store.onSaved = () => {
-      if (syncing || fingerprint() === lastFp) return;
+      if (syncing || fingerprint2() === lastFp) return;
       clearTimeout(soonTimer);
       soonTimer = setTimeout(() => syncNow(false), 3e4);
     };
@@ -13825,7 +14283,7 @@ yo-yo yodel yoga yoyo yummy zebra zero zesty zippy zone zoom`.trim().split(/\s+/
         env.profiles.add({ id, name: nm, avatar: picker.get() });
         env.profiles.setLast(id);
         if (notifyOn) notifyNewProfile(nm, { contact: contact.value.trim().slice(0, 120) });
-        store = st;
+        store = wireStore(st);
         ctx.S.profileId = id;
         ctx.S.gate = null;
         p1.input.value = p2.input.value = "";

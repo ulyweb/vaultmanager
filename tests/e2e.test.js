@@ -1231,10 +1231,10 @@ test('v0.15: QR tools hide the password and ask twice; Purge memory; backup guid
   assert.notEqual(await page.inputValue('input[aria-label="QR password"]'), 'first-password-1');
   // backup guide on Tools → Import & export and in Settings → General
   await page.locator('.side .nav', { hasText: 'Import & export' }).click();
-  assert.equal(await page.locator('.bguide .bcard').count(), 4);
-  assert.match(await page.textContent('.bguide'), /Whole profile[\s\S]*profile name & picture[\s\S]*Database backup[\s\S]*passwords/i);
+  assert.equal(await page.locator('.bguide .bcard').count(), 5);
+  assert.match(await page.textContent('.bguide'), /Snapshot[\s\S]*on this device[\s\S]*Roll back[\s\S]*Whole profile[\s\S]*profile name & picture[\s\S]*Database backup[\s\S]*passwords/i);
   assert.ok(await page.getByRole('button', { name: /Export whole profile/ }).count() && await page.getByRole('button', { name: /Import a profile/ }).count());
-  await settingsTab(page, 'General'); assert.equal(await page.locator('.bguide .bcard').count(), 4);
+  await settingsTab(page, 'General'); assert.equal(await page.locator('.bguide .bcard').count(), 5);
   // task manager
   await page.locator('.side .nav', { hasText: 'Task manager' }).click();
   await page.waitForSelector('.tmtable'); assert.match(await page.textContent('.tmtable'), /Vault session[\s\S]*Auto-lock timer[\s\S]*Clipboard guard/);
@@ -2780,4 +2780,87 @@ test('v0.50.0: the WebGL card space holds still for reduced motion, and is never
   assert.equal(await F.page.evaluate(() => getComputedStyle(document.querySelector('#space3d .s3-ring')).display), 'block', 'the CSS cards are shown');
   await cssCardsMove(F.page);
   assert.deepEqual(F.problems.filter((p) => !/Failed to load resource/.test(p)), []); await F.ctx.close();
+});
+
+test('v0.52.0: snapshots — take one, empty the trash, roll back in place (files too), undo point, save as a backup file, daily after unlock', async () => {
+  const { ctx, page, problems } = await newPage();
+  await createVault(page);
+  for (const n of ['Bank of Example', 'Email', 'Streaming']) await addLogin(page, n);
+  // a file on "Email", so the roll back has to bring back an attachment too
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vm-snap-')), png = path.join(tmp, 'scan.png'); fs.writeFileSync(png, PNG);
+  await page.fill('.search', 'Email'); await page.locator('.item').first().click();
+  await page.getByRole('button', { name: /Edit/ }).click(); await page.setInputFiles('input[aria-label="Choose files"]', png);
+  await page.getByRole('button', { name: 'Save' }).click(); await page.waitForFunction(() => document.querySelectorAll('.detail .att').length === 1);
+  await page.fill('.search', '');
+  const general = async () => { await settingsTab(page, 'General'); await page.waitForSelector('.panel:has(h3:text-is("Snapshots")) .snaplist > *'); };
+  const rows = async () => page.locator('.snap .snap-name').allTextContents();
+  const panel = page.locator('.panel:has(h3:text-is("Snapshots"))');
+
+  await general();
+  assert.match(await panel.textContent(), /kept on this device[\s\S]*same master password, nothing to import[\s\S]*not a backup/);
+  assert.match(await panel.locator('[data-snap=reminder]').textContent(), /No backup file has been made from this device yet/);
+  assert.ok(await panel.locator('[data-snap=reminder]').evaluate((e) => e.classList.contains('warn')));
+  assert.equal(await panel.getByRole('checkbox').isChecked(), true, 'automatic snapshots are on by default');
+  assert.deepEqual(await rows(), [], 'a brand-new vault has none yet');
+
+  // take one by hand
+  await panel.getByRole('button', { name: /Take a snapshot now/ }).click();
+  await page.fill('input[aria-label="Snapshot name"]', 'Before cleaning up'); await page.getByRole('button', { name: 'Take snapshot' }).click();
+  await page.waitForSelector('.snap[data-kind=manual]');
+  assert.match(await page.locator('.snap[data-kind=manual]').textContent(), /Before cleaning up[\s\S]*Yours[\s\S]*3 items · 1 attached file/);
+
+  // delete "Email" for good: a safety snapshot is taken first, and the warning says so
+  await page.locator('.side .nav', { hasText: 'All items' }).first().click();
+  await page.fill('.search', 'Email'); await page.locator('.item').first().click();
+  await page.locator('.detail button:has-text("Delete")').first().click(); await page.locator('.modal-sheet').getByRole('button', { name: 'Move to trash' }).click();
+  await page.fill('.search', '');
+  await page.locator('.side .nav:has-text("Trash")').first().click(); await page.getByRole('button', { name: 'Empty', exact: true }).click();
+  assert.match(await page.textContent('.modal-sheet'), /permanently deleted\. A snapshot is saved first, so you can still undo this/);
+  await page.getByRole('button', { name: 'Delete forever' }).click(); await page.waitForSelector('.modal-sheet', { state: 'detached' });
+  await general(); await page.waitForSelector('.snap[data-reason=trash]');
+  assert.deepEqual(await rows(), ['Before emptying the trash', 'Before cleaning up']);
+
+  // roll back: same profile, no password, no import
+  await page.getByRole('button', { name: /Roll back to the snapshot from/ }).last().click();
+  assert.match(await page.textContent('.modal-sheet'), /goes back to exactly how it was[\s\S]*3 items[\s\S]*saved as a snapshot first[\s\S]*master password, recovery key and passkeys stay the same/);
+  await page.getByRole('button', { name: 'Roll back', exact: true }).click();
+  await page.waitForSelector('.toast:has-text("Rolled back to")');
+  assert.match(await page.locator('.toast:has-text("Rolled back")').textContent(), /3 items\. To undo it, roll back to “Before a roll back”/);
+  await page.locator('.side .nav', { hasText: 'All items' }).first().click();
+  await page.fill('.search', 'Email'); await page.locator('.item').first().click();
+  await page.waitForSelector('.detail .thumb img'); assert.equal(await page.locator('.detail .att').count(), 1, 'the attached file came back');
+  await page.fill('.search', '');
+  await general(); assert.deepEqual(await rows(), ['Before a roll back', 'Before emptying the trash', 'Before cleaning up']);
+
+  // save a snapshot as a normal whole-profile backup file
+  await page.getByRole('button', { name: /Save the snapshot from .* as a backup file/ }).last().click();
+  assert.match(await page.textContent('.modal-sheet'), /Save this snapshot as a backup file[\s\S]*Snapshot from[\s\S]*3 items · 1 attachment/);
+  await page.fill('.modal-sheet input[aria-label="Backup password"]', 'snapshot-file-password-1');
+  await page.fill('.modal-sheet input[aria-label="Confirm Backup password"]', 'snapshot-file-password-1');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download backup' }).click()]);
+  assert.match(dl.suggestedFilename(), /^vaultmanager-profile-.*-snapshot-\d{8}-\d{4}\.vmprofile$/);
+  assert.match(fs.readFileSync(await dl.path(), 'utf8'), /^VMP1:/);
+  await general(); assert.match(await panel.locator('[data-snap=reminder]').textContent(), /Last backup file made here: \d{4}-\d\d-\d\d \d\d:\d\d\.$/);
+  assert.ok(!(await panel.locator('[data-snap=reminder]').evaluate((e) => e.classList.contains('warn'))));
+
+  // delete one
+  await page.getByRole('button', { name: /Delete the snapshot from/ }).nth(1).click(); await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.snap').length === 2);
+  assert.deepEqual(await rows(), ['Before a roll back', 'Before cleaning up']);
+
+  // lock and reload: the snapshots are still there, and today's daily one is taken after unlocking
+  await page.getByRole('button', { name: '🔒 Lock', exact: true }).click(); await page.reload(); await page.waitForSelector('#upw');
+  await page.fill('#upw', MASTER); await page.click('button[type=submit]'); await page.waitForSelector('.topbar');
+  await general(); await page.waitForSelector('.snap[data-kind=daily]');
+  assert.deepEqual(await rows(), ['Daily snapshot', 'Before a roll back', 'Before cleaning up']);
+
+  // switching automatic snapshots off is remembered
+  await panel.getByRole('checkbox').uncheck(); await settingsTab(page, 'Security'); await general();
+  assert.equal(await panel.getByRole('checkbox').isChecked(), false);
+  // fits a phone without sideways scrolling
+  await page.setViewportSize({ width: 390, height: 800 }); await panel.scrollIntoViewIfNeeded();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no sideways scroll');
+  if (SHOTS) await panel.screenshot({ path: path.join(SHOTS, 'snapshots-phone.png') });
+  assert.deepEqual(problems, []);
+  fs.rmSync(tmp, { recursive: true }); await ctx.close();
 });

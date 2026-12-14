@@ -7,6 +7,7 @@ import { uid, hostOf, b64, debounce } from './util.js';
 import { estimate } from './strength.js';
 import { parseTotp } from './totp.js';
 import { memoryBlobs } from './blobs.js';
+import { Snapshots, isSnapKey } from './snapshots.js';
 import { APP_VERSION } from './version.js';
 import { normalizeLook, LOOK_DEFAULTS } from './look.js';
 import { TYPE_META, TYPE_KEYS, TEMPLATES, isSecretField, MAX_CUSTOM, daysUntil } from './templates.js';
@@ -30,6 +31,7 @@ export const REPROMPT_MS = 5 * 60 * 1000;
 export const DEFAULT_SETTINGS = {
   autolock: 5, clipboard: 30, theme: 'dark', lockOnHide: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches,   // phones and tablets lock the moment the app is backgrounded; computers keep the 5 minute timer
    trashDays: 30, logReveal: true, displayName: '', tourSeen: false, welcomeAlways: false,
+  snapAuto: true, lastBackup: 0,   // automatic snapshots (daily + before big changes); when the last whole-profile / database backup file was made
   family: { contact: '', usb: '', paper: '', holders: '', notes: '' }, drillAt: 0, drillDays: 90,   // Family recovery: the family guide text and the restore drill
   gen: { mode: 'password', length: 20, lower: true, upper: true, digits: true, symbols: true, noAmbiguous: false, words: 10, separator: '-', capitalize: false, number: false },
   sync: { method: 'off', token: '', gistId: '', passphrase: '', auto: true, attachments: true, last: null },
@@ -123,6 +125,7 @@ export class VaultStore {
     this.itemKeys = new Map(); this.itemFails = new Map();   // opened locked items (memory only) / wrong-passcode counters
     this.reprompted = new Map(); this.repromptFail = { n: 0, until: 0 };   // items whose re-prompt was answered (id → time) / wrong master passwords
     this.onSaved = null; this._auditDirty = false;
+    this.snaps = new Snapshots(this); this.autoSnap = false;   // the app sets autoSnap: safety snapshots before big changes (off in bare stores, e.g. unit tests)
     this._auditSave = debounce(() => { if (this._auditDirty && this.session) { this._auditDirty = false; this.save().catch(() => {}); } }, 1500);
   }
 
@@ -384,8 +387,8 @@ export class VaultStore {
     const ids = new Set(items.map((i) => i.id));
     this.data.items = this.data.items.filter((i) => !ids.has(i.id));
   }
-  async purge(id) { const it = this.get(id); if (it) { this.log('item', 'Permanently deleted “' + it.name + '”', 'warn'); await this._drop([it]); } return this.save(); }
-  async emptyTrash() { const t = this.trashed(); if (t.length) this.log('item', 'Emptied trash (' + t.length + ' item' + (t.length > 1 ? 's' : '') + ')', 'warn'); await this._drop(t); return this.save(); }
+  async purge(id) { const it = this.get(id); if (it) { await this._safety('delete'); this.log('item', 'Permanently deleted “' + it.name + '”', 'warn'); await this._drop([it]); } return this.save(); }
+  async emptyTrash() { const t = this.trashed(); if (t.length) await this._safety('trash'); if (t.length) this.log('item', 'Emptied trash (' + t.length + ' item' + (t.length > 1 ? 's' : '') + ')', 'warn'); await this._drop(t); return this.save(); }
   _purgeTrash() {
     const days = this.settings.trashDays;
     if (!days) return false;
@@ -501,7 +504,25 @@ export class VaultStore {
     if (this._pendingDrop) { const p = this._pendingDrop; this._pendingDrop = null; await this._drop(p); await this.save(); }
     const live = new Set(); for (const i of this.data.items) for (const a of i.attachments) live.add(this._bk(a.id));
     const prefix = this.session.id + ':';
-    for (const k of await this.blobs.keys()) if (k.startsWith(prefix) && !live.has(k)) await this.blobs.del(k);
+    for (const k of await this.blobs.keys()) if (k.startsWith(prefix) && !live.has(k) && !isSnapKey(this.session.id, k)) await this.blobs.del(k);
+  }
+
+  /* ----- snapshots (restore points on this device; see snapshots.js) ----- */
+  /* A safety snapshot right before a big change (import, sync, emptying the trash, deleting forever). Only when the app
+     switched it on and automatic snapshots are on. It never blocks the change: a failure is remembered for Settings. */
+  _safety(reason) {
+    if (!this.autoSnap || !this.session || this.settings.snapAuto === false) return Promise.resolve(null);
+    return this.snaps.take('safety', { reason }).then((e) => { this.snaps.lastError = null; return e; }, (e) => { this.snaps.lastError = e.message; return null; });
+  }
+  /* Roll back: the vault database becomes `d` (a decrypted snapshot). What describes this device rather than the vault stays
+     as it is now: the sync settings (token, passphrase), when the last backup file was made and whether automatic snapshots
+     are on. Everything only held in memory (opened locked items, answered re-prompts, revealed fields) is forgotten. */
+  _replaceData(d) {
+    if (!this.session) throw new Error('The vault was locked. Nothing was rolled back.');
+    const cur = this.data.settings;
+    const next = { ...d, settings: { ...(d.settings || {}), sync: cur.sync, lastBackup: cur.lastBackup, snapAuto: cur.snapAuto } };
+    this.itemKeys.clear(); this.reprompted.clear(); clearOpenFields();
+    this.data = this._prepare(next);
   }
 
   /* ----- backups ----- */
@@ -521,9 +542,11 @@ export class VaultStore {
     const att = opt.attachments ? await this._attachmentMap(items) : { map: {} };
     const body = JSON.stringify({ format: 'VaultManager-export', v: 1, app: APP_VERSION, exported: Date.now(),
       items: opt.attachments ? items : items.map((i) => ({ ...i, attachments: [] })), attachments: att.map });
+    const text = 'VMX1:' + (await sealText(body, password, opt));
+    this.data.settings.lastBackup = Date.now();   // only once the file really exists
     this.log('data', 'Exported an encrypted backup (' + items.length + ' items' + (opt.attachments ? ', with attachments' : '') + ')');
     this._auditSave();
-    return 'VMX1:' + (await sealText(body, password, opt));
+    return text;
   }
 
   /* ----- whole-profile backup: the entire database, not just the items ----- */
@@ -542,13 +565,24 @@ export class VaultStore {
   async exportProfile(password, { profile = {}, attachments = true, ...opt } = {}) {
     const all = this.data.items;
     const att = attachments ? await this._attachmentMap(all) : { map: {} };
-    const body = JSON.stringify({ format: 'VaultManager-profile', v: 1, app: APP_VERSION, exported: Date.now(),
-      profile: { name: String(profile.name || '').slice(0, 60), avatar: profile.avatar || null },
-      items: attachments ? all : all.map((i) => ({ ...i, attachments: [] })), attachments: att.map,
-      settings: portableSettings(this.data.settings), audit: this.data.audit, tombstones: this.data.tombstones, created: this.data.created });
+    const text = 'VMP1:' + (await sealText(profileBody(this.data, att.map, profile, attachments), password, opt));
+    this.data.settings.lastBackup = Date.now();
     this.log('data', `Exported the whole profile (${all.length} items${attachments ? ', with attachments' : ''})`);
     this._auditSave();
-    return 'VMP1:' + (await sealText(body, password, opt));
+    return text;
+  }
+
+  /* A snapshot saved as a normal whole-profile backup file (.vmprofile): the vault as it was then, to keep off this device. */
+  async exportSnapshotProfile(id, password, { profile = {}, attachments = true, ...opt } = {}) {
+    const { snap, files } = await this.snaps.open(id);
+    const map = {};
+    if (attachments) for (const [a, rec] of files) map[a] = b64.enc(await this.session.openBlob(a, rec));
+    const body = profileBody(snap.data, map, snap.profile && typeof snap.profile === 'object' ? snap.profile : profile, attachments);
+    const text = 'VMP1:' + (await sealText(body, password, opt));
+    this.data.settings.lastBackup = Date.now();
+    this.log('data', `Saved the snapshot from ${new Date(snap.at).toISOString().replace('T', ' ').slice(0, 16)} UTC as a whole-profile backup file (${snap.data.items.length} items${attachments ? ', with attachments' : ''})`);
+    this._auditSave();
+    return text;
   }
 
   /* Fill a freshly created (empty) vault from a decrypted profile export. */
@@ -570,6 +604,7 @@ export class VaultStore {
      Returns { added, skipped, save } — `save` resolves when everything is persisted. */
   mergeItems(items, atts = {}) {
     const sig = (i) => [i.type, i.name, i.description, i.username, i.url, i.password, i.notes, JSON.stringify(i.fields), JSON.stringify(i.custom)].join('\u0001');
+    const before = items.length ? this._safety('import') : null;   // copies the vault now, before anything below changes it
     const have = new Set(this.active().map(sig));
     let added = 0, skipped = 0;
     const writes = [];
@@ -586,7 +621,7 @@ export class VaultStore {
       this.data.items.push(it); added++;
     }
     this.log('data', `Imported ${added} item${added === 1 ? '' : 's'} (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)`);
-    return { added, skipped, save: (async () => { for (const w of writes) await w(); await this.save(); })() };
+    return { added, skipped, save: (async () => { await before; for (const w of writes) await w(); await this.save(); })() };
   }
 
   /* ----- sync ----- */
@@ -600,6 +635,7 @@ export class VaultStore {
   /* Merge a remote bundle into this vault: per item the newest `updated` wins, deletions propagate. */
   async applyRemote(bundle) {
     if (!bundle || bundle.format !== 'VaultManager-sync' || !Array.isArray(bundle.items)) throw new Error('This is not a VaultManager sync bundle.');
+    await this._safety('sync');
     const res = { added: 0, updated: 0, removed: 0, attachments: 0, conflicts: 0 };
     const tomb = this.data.tombstones;
     for (const [id, t] of Object.entries(bundle.tombstones || {})) if (/^[0-9a-f]{24}$/.test(id) && Number.isFinite(t) && (!tomb[id] || tomb[id] < t)) tomb[id] = t;
@@ -632,6 +668,14 @@ export class VaultStore {
   }
 }
 
+/* The contents of a whole-profile backup (VMP1) built from a vault database `d` (the live one or a snapshot's copy). */
+function profileBody(d, attMap, profile = {}, attachments = true) {
+  return JSON.stringify({ format: 'VaultManager-profile', v: 1, app: APP_VERSION, exported: Date.now(),
+    profile: { name: String(profile.name || '').slice(0, 60), avatar: profile.avatar || null },
+    items: attachments ? d.items : d.items.map((i) => ({ ...i, attachments: [] })), attachments: attMap,
+    settings: portableSettings(d.settings || {}), audit: d.audit, tombstones: d.tombstones, created: d.created });
+}
+
 /* Settings that travel in a profile backup. Deliberately NOT included: the GitHub token, the sync passphrase and the
    gist id (secrets / device-specific) — set up sync again on the new device. */
 /* Settings that travel in a backup. A backup file is untrusted input, so every value is type-checked and bounded:
@@ -654,7 +698,7 @@ export function portableSettings(st = {}) {
   if (st.clipboard !== undefined) out.clipboard = clampInt(st.clipboard, 0, 300, D.clipboard);
   if (st.theme !== undefined) out.theme = ['auto', 'dark', 'light'].includes(st.theme) ? st.theme : DEFAULT_SETTINGS.theme;
   if (st.trashDays !== undefined) out.trashDays = [0, 7, 30, 90].includes(+st.trashDays) ? +st.trashDays : D.trashDays;
-  for (const k of ['lockOnHide', 'logReveal', 'tourSeen', 'welcomeAlways']) if (st[k] !== undefined) out[k] = flag(st[k], D[k]);
+  for (const k of ['lockOnHide', 'logReveal', 'tourSeen', 'welcomeAlways', 'snapAuto']) if (st[k] !== undefined) out[k] = flag(st[k], D[k]);
   if (typeof st.displayName === 'string') out.displayName = st.displayName.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40);
   if (st.gen && typeof st.gen === 'object') out.gen = sanitizeGen(st.gen);
   if (st.family && typeof st.family === 'object') { out.family = {}; for (const [k, max] of [['contact', 600], ['usb', 400], ['paper', 400], ['holders', 400], ['notes', 1500]]) out.family[k] = typeof st.family[k] === 'string' ? st.family[k].replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f<>]/g, '').slice(0, max) : ''; }
@@ -664,7 +708,7 @@ export function portableSettings(st = {}) {
   if (st.sync && typeof st.sync === 'object') out.sync = { auto: !!st.sync.auto, attachments: st.sync.attachments !== false };
   return out;
 }
-const DEFAULT_SETTINGS_FOR_IMPORT = { autolock: 5, clipboard: 30, lockOnHide: false, trashDays: 30, logReveal: true, tourSeen: false, welcomeAlways: false };
+const DEFAULT_SETTINGS_FOR_IMPORT = { autolock: 5, clipboard: 30, lockOnHide: false, trashDays: 30, logReveal: true, tourSeen: false, welcomeAlways: false, snapAuto: true };
 
 /* Opens a profile backup (VMP1) or an items-only backup (VMX1). */
 export async function decryptProfile(text, password) {
