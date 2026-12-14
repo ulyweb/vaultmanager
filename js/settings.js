@@ -125,7 +125,7 @@ function snapshotsPanel(ctx, set) {
     store.snaps.kept ? null : h('p', { class: 'note warn', text: 'This browser is not keeping data between visits (a private window?), so snapshots last only until this tab is closed.' }),
     reminder,
     chk('Take snapshots automatically: once a day, and right before an import, a sync, emptying the trash or deleting something forever', s.snapAuto !== false, (v) => set('snapAuto', v, 'Automatic snapshots')),
-    h('div', { class: 'row wrap' }, h('button', { class: 'btn primary', on: { click: takeNow } }, '{{camera}} Take a snapshot now'), h('button', { class: 'btn', on: { click: () => ctx.exportProfile() } }, '{{download}} Export whole profile…')),
+    h('div', { class: 'row wrap' }, h('button', { class: 'btn primary', on: { click: takeNow } }, '{{camera}} Take a snapshot now')),
     err, list);
 }
 
