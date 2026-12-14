@@ -1,6 +1,6 @@
 /* Application version, data-format versions and changelog (shown in Settings → About). */
 
-export const APP_VERSION = '0.51.0';
+export const APP_VERSION = '0.52.0';
 export const APP_NAME = 'VaultManager';
 export const REPO_URL = 'https://github.com/ulyweb/vaultmanager';
 
@@ -14,9 +14,17 @@ export const FORMATS = [
   ['Passkey wrap', 'WebAuthn PRF → HKDF-SHA256 → AES-256-GCM, bound to credential id'],
   ['Encrypted photo / file', 'VMF1 (.vmenc) — PBKDF2-SHA256 → AES-256-GCM, name and type inside'],
   ['Attachments at rest', 'AES-256-GCM per file, bound to vault + file id'],
+  ['Snapshot (on this device)', 'AES-256-GCM under the vault data key, bound to vault + snapshot id; files shared by exact version'],
 ];
 
 export const CHANGELOG = [
+  { v: '0.52.0', date: '2026-12-14', notes: [
+    'Snapshots: restore points of the whole vault kept on this device — every item (with the trash and each item’s history), attached files, settings and look, the audit trail, and the profile name and picture. Settings → General → Snapshots',
+    'Roll back in one step: same profile, same master password, nothing to import. What you had is saved first as “Before a roll back”, so a roll back can be undone',
+    'Taken automatically once a day and right before an import, a sync, emptying the trash or deleting something forever; or press “Take a snapshot now” and give it a name. Kept: 7 days, then 4 weekly, the last 5 safety ones, and up to 20 of your own',
+    'Encrypted with the vault’s own key, so they keep working after a password change. Unchanged attached files are shared between snapshots instead of copied',
+    '“Save as file” turns any snapshot into a normal .vmprofile backup. A reminder shows when the last backup file was made, because a snapshot is lost with the device',
+  ] },
   { v: '0.51.0', date: '2026-12-06', notes: [
     '＋ New now opens the “Choose a category” wall: all 29 categories at once as 3D tiles on a gently curved wall, grouped by section. It replaces the 3D carousel, which showed one card at a time',
     'Type to find: “card” leaves Payment, Voter, Library and Picture ID card; Enter creates the first match. When no name matches it looks at the fields (“cvv” finds Payment card)',

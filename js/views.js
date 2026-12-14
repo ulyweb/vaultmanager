@@ -131,7 +131,7 @@ export function renderVaultView(ctx) {
 
   const list = h('div', { class: 'panel list' },
     h('div', { class: 'list-head' }, h('span', { text: S.view.startsWith('tag:') ? '#' + S.view.slice(4) : TITLES[S.view] || 'Items' }), h('span', { text: String(items.length), style: null }),
-      S.view === 'trash' && items.length ? h('button', { class: 'btn sm danger', style: null, on: { click: async () => { if (await confirmDialog({ title: 'Empty trash?', text: 'These items will be permanently deleted.', okLabel: 'Delete forever', danger: true })) { await store.emptyTrash(); ctx.refresh(); } } } }, 'Empty') : null),
+      S.view === 'trash' && items.length ? h('button', { class: 'btn sm danger', style: null, on: { click: async () => { if (await confirmDialog({ title: 'Empty trash?', text: 'These items will be permanently deleted.' + (store.settings.snapAuto !== false ? ' A snapshot is saved first, so you can still undo this in Settings → General → Snapshots.' : ''), okLabel: 'Delete forever', danger: true })) { await store.emptyTrash(); ctx.refresh(); } } } }, 'Empty') : null),
     S.view === 'fav' ? favChips(ctx) : S.view === 'note' ? noteChips(ctx) : null,
     h('div', { class: 'items', role: 'listbox', 'aria-label': 'Items' }, items.length ? items.map((it) => itemRow(ctx, it)) : emptyState(ctx, items)));
   const detail = h('div', { class: 'panel detail', 'aria-live': 'polite' }, sel ? detailPanel(ctx, sel) : h('div', { class: 'empty' }, h('div', { class: 'big', text: '{{shieldlock}}' }), h('p', { text: 'Select an item to view it.' })));
@@ -308,7 +308,7 @@ function detailPanel(ctx, it0) {
   const actions = h('div', { class: 'detail-actions' },
     h('button', { class: 'btn back sm', on: { click: () => { ctx.S.sel = null; ctx.refresh(); } } }, '{{chevleft}} Back'),
     trashed ? [h('button', { class: 'btn primary sm', on: { click: async () => { await store.restore(it.id); toast('Restored'); ctx.refresh(); } } }, '{{undo}} Restore'),
-      h('button', { class: 'btn danger sm', on: { click: async () => { if (await confirmDialog({ title: 'Delete forever?', text: `“${it.name}” will be permanently deleted.`, okLabel: 'Delete forever', danger: true })) { await store.purge(it.id); ctx.S.sel = null; ctx.refresh(); } } } }, '{{close}} Delete forever')] :
+      h('button', { class: 'btn danger sm', on: { click: async () => { if (await confirmDialog({ title: 'Delete forever?', text: `“${it.name}” will be permanently deleted.` + (store.settings.snapAuto !== false ? ' A snapshot is saved first, so you can still undo this in Settings → General → Snapshots.' : ''), okLabel: 'Delete forever', danger: true })) { await store.purge(it.id); ctx.S.sel = null; ctx.refresh(); } } } }, '{{close}} Delete forever')] :
       lockedClosed ? [h('button', { class: 'btn primary sm', on: { click: () => unlockItemDialog(ctx, it) } }, '{{lock}} Unlock this item'),
         h('button', { class: 'btn sm', title: 'Enter the item passcode, then seal it as an encrypted QR', on: { click: () => unlockItemDialog(ctx, it, { then: (open) => shareItem(ctx, open) }) } }, '{{qr}} Unlock & seal as QR'),
         h('button', { class: 'btn danger sm', on: { click: () => trashWithConfirm(ctx, it) } }, '{{trash}} Delete')] :

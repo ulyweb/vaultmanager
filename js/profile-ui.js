@@ -57,15 +57,18 @@ export function avatarPicker(initial, nameOf = () => '', onChange = null) {
 
 const slug = (s) => String(s || 'profile').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'profile';
 
-/* ---------- export the whole profile ---------- */
-export function exportProfileDialog(ctx) {
+/* ---------- export the whole profile (or one snapshot of it, as it was then) ---------- */
+export function exportProfileDialog(ctx, { snapshot = null } = {}) {
   const { store } = ctx, prof = ctx.profile();
   const pw = h('input', { class: 'inp mono', type: 'password', value: '', autocomplete: 'new-password', spellcheck: 'false', 'aria-label': 'Backup password' });
   const pwRow = passwordRow('Backup password', pw);
   const att = h('input', { type: 'checkbox', checked: true }), err = h('p', { class: 'err', role: 'alert' });
-  (async () => { const st = await store.attachmentStats(); note.textContent = `${store.items.length} item${store.items.length === 1 ? '' : 's'} · ${st.count} attachment${st.count === 1 ? '' : 's'} (${(st.bytes / 1048576).toFixed(1)} MB)`; })();
   const note = h('p', { class: 'hint' });
-  const m = modal({ title: 'Export this profile', sub: prof ? prof.name : '', wide: false,
+  const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  if (snapshot) note.textContent = `Snapshot from ${new Date(snapshot.at).toLocaleString()} · ${n(snapshot.items + snapshot.trash, 'item')} · ${n(snapshot.files, 'attachment')}`;
+  else (async () => { const st = await store.attachmentStats(); note.textContent = `${n(store.items.length, 'item')} · ${n(st.count, 'attachment')} (${(st.bytes / 1048576).toFixed(1)} MB)`; })();
+  const when = snapshot ? new Date(snapshot.at - new Date(snapshot.at).getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-') : '';
+  const m = modal({ title: snapshot ? 'Save this snapshot as a backup file' : 'Export this profile', sub: prof ? prof.name : '', wide: false,
     body: h('div', null,
       h('p', { class: 'hint', text: 'One encrypted file with your whole profile: every item (including the trash and version history), all attachments, your settings and look, and the audit trail. Import it on any device, from the first screen, to get everything back.' }), note,
       pwRow, h('p', { class: 'hint', text: 'Type your own password (twice) or press the lightning button to generate one. You need it to import the file; it is not stored anywhere — write it down.' }),
@@ -76,7 +79,12 @@ export function exportProfileDialog(ctx) {
       if (!pwRow.match()) { err.textContent = 'The two backup passwords do not match.'; return false; }
       if (pw.value.length < 10) { err.textContent = 'Use at least 10 characters for the backup password.'; return false; }
       e.target.disabled = true;
-      try { const text = await store.exportProfile(pw.value, { profile: { name: prof && prof.name, avatar: prof && prof.avatar }, attachments: att.checked }); download(`vaultmanager-profile-${slug(prof && prof.name)}-${stamp()}.vmprofile`, text, 'text/plain'); toast('Profile backup saved — keep the password safe!', 'ok', 6000); m.close(); }
+      try {
+        const opt = { profile: { name: prof && prof.name, avatar: prof && prof.avatar }, attachments: att.checked };
+        const text = snapshot ? await store.exportSnapshotProfile(snapshot.id, pw.value, opt) : await store.exportProfile(pw.value, opt);
+        download(`vaultmanager-profile-${slug(prof && prof.name)}-${snapshot ? 'snapshot-' + when : stamp()}.vmprofile`, text, 'text/plain');
+        toast((snapshot ? 'Snapshot saved as a backup file' : 'Profile backup saved') + ' — keep the password safe!', 'ok', 6000); m.close();
+      }
       catch (x) { err.textContent = x.message; e.target.disabled = false; }
       return false;
     } }] });

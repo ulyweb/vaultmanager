@@ -169,6 +169,16 @@ export class Session {
     return gcmOpen(this.dataKey, rec.iv, rec.ct, te.encode('VaultManager-att-v1:' + this.id + ':' + attId));
   }
 
+  /* Snapshots (restore points kept on this device): the same AES-GCM under the data key, in their own domain and bound to
+     this vault and the snapshot id, so a snapshot cannot be passed off as an attachment, the vault, or another snapshot. */
+  async sealSnap(snapId, bytes) {
+    const { iv, ct } = await gcmSeal(this.dataKey, bytes, te.encode('VaultManager-snap-v1:' + this.id + ':' + snapId));
+    return { iv, ct };
+  }
+  async openSnap(snapId, rec) {
+    return gcmOpen(this.dataKey, rec.iv, rec.ct, te.encode('VaultManager-snap-v1:' + this.id + ':' + snapId));
+  }
+
   async verifyPassword(password) {
     const w = this.wraps.find((x) => x.type === 'password');
     try { await unwrap(await passwordKey(password, b64.dec(w.salt), w.iter, ['decrypt']), w, this.id, 'password'); return true; } catch { return false; }
